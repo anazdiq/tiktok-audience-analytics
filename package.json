@@ -1,0 +1,17 @@
+{
+  "name": "tiktok-audience-analytics",
+  "version": "1.0.0",
+  "description": "Aplikasi analitik & dokumentasi interaksi TikTok LIVE (rangkuman percakapan, jumlah penonton berinteraksi, log like & gift, analisa persebaran penonton, SQLite lokal).",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "tiktok-live-connector": "^2.6.0"
+  }
+}

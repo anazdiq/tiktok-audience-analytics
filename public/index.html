@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TikTok Audience Analytics</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">TA</div>
+      <div>
+        <h1>TikTok Audience Analytics</h1>
+        <p class="subtitle">Rangkuman percakapan, dokumentasi like &amp; gift, dan analisa persebaran penonton</p>
+      </div>
+    </div>
+
+    <div class="host-identity" aria-label="Akun TikTok LIVE">
+      <strong id="hostUsername">Username belum terhubung</strong>
+      <span id="hostUserId">user_id belum tersedia</span>
+    </div>
+
+    <div class="topbar-controls">
+      <div class="filter-group" data-review hidden>
+        <label for="filterMode">Mode</label>
+        <select id="filterMode">
+          <option value="all">Semua Mode</option>
+          <option value="live">LIVE Asli</option>
+          <option value="practice">Input Manual</option>
+        </select>
+      </div>
+      <div class="filter-group" data-review hidden>
+        <label for="filterSession">Sesi</label>
+        <select id="filterSession">
+          <option value="all">Semua Sesi</option>
+        </select>
+      </div>
+      <button id="btnReview" class="btn btn-ghost" type="button" aria-pressed="false">Aktifkan Review</button>
+      <span id="liveBadge" class="badge badge-muted">Offline</span>
+      <span id="sseBadge" class="badge badge-muted" title="Status pembaruan real-time">SSE</span>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Menu Analitik">
+    <button class="tab active" data-tab="overview" role="tab" aria-selected="true">Persebaran</button>
+    <button class="tab" data-tab="chats" role="tab" aria-selected="false">Percakapan &amp; Rangkuman</button>
+    <button class="tab" data-tab="likes" role="tab" aria-selected="false">Dokumentasi Like</button>
+    <button class="tab" data-tab="gifts" role="tab" aria-selected="false">Dokumentasi Gift</button>
+    <button class="tab" data-tab="viewers" role="tab" aria-selected="false">Direktori Penonton</button>
+    <button class="tab" data-tab="control" role="tab" aria-selected="false">Kontrol LIVE</button>
+  </nav>
+
+  <main class="container">
+    <p id="viewNotice" class="muted small" role="status">Tampilan realtime. Hubungkan akun melalui Kontrol LIVE untuk mulai menerima interaksi.</p>
+    <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
+    <!-- KPI Strip -->
+    <section class="kpi-grid" aria-label="Statistik Utama">
+      <article class="kpi-card accent-cyan">
+        <span class="kpi-label">Penonton Berinteraksi</span>
+        <strong id="kpiInteracting" class="kpi-value">0</strong>
+        <span id="kpiInteractingSub" class="kpi-sub">dari 0 penonton terdeteksi (0%)</span>
+      </article>
+      <article class="kpi-card accent-violet">
+        <span class="kpi-label">Total Percakapan (Chat)</span>
+        <strong id="kpiChats" class="kpi-value">0</strong>
+        <span id="kpiChatsSub" class="kpi-sub">0 chatter · 0 pertanyaan</span>
+      </article>
+      <article class="kpi-card accent-rose">
+        <span class="kpi-label">Total Like</span>
+        <strong id="kpiLikes" class="kpi-value">0</strong>
+        <span id="kpiLikesSub" class="kpi-sub">0 penonton memberi like</span>
+      </article>
+      <article class="kpi-card accent-amber">
+        <span class="kpi-label">Gift &amp; Koin</span>
+        <strong id="kpiCoins" class="kpi-value">0</strong>
+        <span id="kpiCoinsSub" class="kpi-sub">0 gifter · 0 gift terkirim</span>
+      </article>
+      <article class="kpi-card accent-emerald" data-review hidden>
+        <span class="kpi-label">Retensi (Kembali)</span>
+        <strong id="kpiReturning" class="kpi-value">0%</strong>
+        <span id="kpiReturningSub" class="kpi-sub">0 baru · 0 kembali</span>
+      </article>
+    </section>
+
+    <!-- TAB: OVERVIEW / PERSEBARAN -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-header">
+            <h2>Persebaran Segmen Interaksi</h2>
+            <span class="muted">Overlap chat, like, gift &amp; pengamat</span>
+          </div>
+          <div class="segment-layout">
+            <div id="segmentDonut" class="donut-wrap"></div>
+            <div id="segmentBars" class="bar-list"></div>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h2>Tingkat Keaktifan Penonton</h2>
+            <span class="muted">Klasifikasi berdasarkan jumlah interaksi</span>
+          </div>
+          <div id="tierBars" class="bar-list"></div>
+
+          <div class="divider"></div>
+          <h3>Konsentrasi Kontribusi (Top 10% / Pareto)</h3>
+          <div id="paretoCards" class="mini-grid-3"></div>
+        </article>
+      </div>
+
+      <article class="card">
+        <div class="card-header">
+          <h2>Distribusi Aktivitas per Waktu</h2>
+          <div class="legend">
+            <span class="legend-item"><i class="dot dot-violet"></i>Chat</span>
+            <span class="legend-item"><i class="dot dot-rose"></i>Like</span>
+            <span class="legend-item"><i class="dot dot-amber"></i>Koin Gift</span>
+          </div>
+        </div>
+        <div id="timelineChart" class="chart-wrap"></div>
+      </article>
+
+      <div class="grid-3">
+        <article class="card">
+          <div class="card-header">
+            <h2>Top Chatter</h2>
+            <span class="muted">Penonton paling aktif ngobrol</span>
+          </div>
+          <div id="topChattersList" class="rank-list"></div>
+        </article>
+        <article class="card">
+          <div class="card-header">
+            <h2>Top Liker</h2>
+            <span class="muted">Pemberi like terbanyak</span>
+          </div>
+          <div id="topLikersList" class="rank-list"></div>
+        </article>
+        <article class="card">
+          <div class="card-header">
+            <h2>Top Gifter</h2>
+            <span class="muted">Penyumbang koin tertinggi</span>
+          </div>
+          <div id="topGiftersList" class="rank-list"></div>
+        </article>
+      </div>
+
+      <article class="card" data-review hidden>
+        <div class="card-header">
+          <h2>Rangkuman Terbaru</h2>
+          <div class="inline-actions">
+            <select id="quickSummaryProvider">
+              <option value="local">Lokal (Otomatis Offline)</option>
+              <option value="ollama">Ollama (LLM Lokal)</option>
+              <option value="openai-compatible">API Online (OpenAI-compatible)</option>
+            </select>
+            <button id="btnQuickSummary" class="btn btn-primary">Buat Rangkuman</button>
+          </div>
+        </div>
+        <pre id="latestSummaryText" class="summary-box">Belum ada rangkuman tersimpan. Klik "Buat Rangkuman" untuk menganalisa percakapan dan persebaran penonton.</pre>
+        <p id="latestSummaryMeta" class="muted small"></p>
+      </article>
+    </section>
+
+    <!-- TAB: CHATS & SUMMARIES -->
+    <section id="tab-chats" class="tab-panel">
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-header">
+            <h2>Kata Kunci &amp; Topik Teratas</h2>
+            <span class="muted">Berdasarkan frekuensi unik per komentar</span>
+          </div>
+          <div id="keywordBars" class="bar-list"></div>
+          <div class="divider"></div>
+          <h3>Suasana / Sentimen Obrolan</h3>
+          <div id="sentimentGrid" class="mini-grid-4"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h2>Pertanyaan Penting Penonton</h2>
+            <span id="questionCountBadge" class="badge badge-violet">0</span>
+          </div>
+          <div id="questionsList" class="feed-list"></div>
+        </article>
+      </div>
+
+      <article class="card" data-review hidden>
+        <div class="card-header">
+          <h2>Rangkuman Percakapan Tersimpan</h2>
+          <div class="inline-actions">
+            <select id="summaryProvider">
+              <option value="local">Lokal (Otomatis Offline)</option>
+              <option value="ollama">Ollama (LLM Lokal)</option>
+              <option value="openai-compatible">API Online (OpenAI-compatible)</option>
+            </select>
+            <button id="btnGenerateSummary" class="btn btn-primary">Buat &amp; Simpan Rangkuman</button>
+          </div>
+        </div>
+        <div id="summariesHistory" class="summary-history"></div>
+      </article>
+
+      <article class="card">
+        <div class="card-header">
+          <h2>Log Semua Percakapan (Chat)</h2>
+          <div class="inline-actions">
+            <input id="chatSearch" type="search" placeholder="Cari komentar atau nama...">
+            <label class="checkbox-label">
+              <input id="chatQuestionsOnly" type="checkbox"> Pertanyaan saja
+            </label>
+            <a id="exportChatsCsv" class="btn btn-ghost" href="/api/export?type=chats&format=csv">CSV</a>
+            <a id="exportChatsJson" class="btn btn-ghost" href="/api/export?type=chats&format=json">JSON</a>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Waktu</th>
+                <th>Penonton</th>
+                <th>Username</th>
+                <th>Komentar</th>
+                <th>Tipe</th>
+              </tr>
+            </thead>
+            <tbody id="chatsTableBody"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- TAB: LIKES -->
+    <section id="tab-likes" class="tab-panel">
+      <article class="card">
+        <div class="card-header">
+          <h2>Dokumentasi Siapa yang Like</h2>
+          <div class="inline-actions">
+            <input id="likerSearch" type="search" placeholder="Cari nama atau username...">
+            <a id="exportLikersCsv" class="btn btn-ghost" href="/api/export?type=likers&format=csv">CSV</a>
+            <a id="exportLikersJson" class="btn btn-ghost" href="/api/export?type=likers&format=json">JSON</a>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Penonton</th>
+                <th>Username</th>
+                <th>Total Like</th>
+                <th>Event Tap</th>
+                <th>Chat</th>
+                <th>Koin Gift</th>
+                <th>Segmen</th>
+                <th>Terakhir Aktif</th>
+              </tr>
+            </thead>
+            <tbody id="likersTableBody"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- TAB: GIFTS -->
+    <section id="tab-gifts" class="tab-panel">
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-header">
+            <h2>Peringkat Pemberi Gift</h2>
+            <div class="inline-actions">
+              <input id="gifterSearch" type="search" placeholder="Cari nama atau gift...">
+              <a id="exportGiftersCsv" class="btn btn-ghost" href="/api/export?type=gifters&format=csv">CSV</a>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Penonton</th>
+                  <th>Total Koin</th>
+                  <th>Qty Gift</th>
+                  <th>Transaksi</th>
+                  <th>Terakhir Gift</th>
+                </tr>
+              </thead>
+              <tbody id="giftersTableBody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h2>Distribusi Jenis Gift</h2>
+            <span class="muted">Diurutkan dari total koin</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nama Gift</th>
+                  <th>Qty</th>
+                  <th>Pengirim Unik</th>
+                  <th>Total Koin</th>
+                </tr>
+              </thead>
+              <tbody id="giftCatalogBody"></tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+
+      <article class="card">
+        <div class="card-header">
+          <h2>Riwayat Transaksi Gift Detail</h2>
+          <div class="inline-actions">
+            <a id="exportGiftLogsCsv" class="btn btn-ghost" href="/api/export?type=gifts&format=csv">CSV</a>
+            <a id="exportGiftLogsJson" class="btn btn-ghost" href="/api/export?type=gifts&format=json">JSON</a>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Waktu</th>
+                <th>Pengirim</th>
+                <th>Username</th>
+                <th>Nama Gift</th>
+                <th>Qty</th>
+                <th>Koin Satuan</th>
+                <th>Total Koin</th>
+              </tr>
+            </thead>
+            <tbody id="giftLogsBody"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- TAB: VIEWER DIRECTORY -->
+    <section id="tab-viewers" class="tab-panel">
+      <article class="card">
+        <div class="card-header">
+          <h2>Direktori &amp; Persebaran Semua Penonton</h2>
+          <div class="inline-actions">
+            <input id="viewerSearch" type="search" placeholder="Cari nama / username / ID...">
+            <select id="viewerSegmentFilter">
+              <option value="all">Semua Segmen</option>
+              <option value="interacting">Berinteraksi Saja</option>
+              <option value="superfan">Super Fan</option>
+              <option value="gifter">Semua Gifter</option>
+              <option value="chatter">Semua Chatter</option>
+              <option value="liker">Semua Liker</option>
+              <option value="returning">Penonton Kembali</option>
+              <option value="passive">Pengamat (Join Saja)</option>
+            </select>
+            <select id="viewerSort">
+              <option value="interactions">Urut: Total Interaksi</option>
+              <option value="coins">Urut: Total Koin</option>
+              <option value="likes">Urut: Total Like</option>
+              <option value="chats">Urut: Jumlah Chat</option>
+              <option value="sessions">Urut: Frekuensi Sesi</option>
+              <option value="recent">Urut: Terbaru</option>
+            </select>
+            <a id="exportViewersCsv" class="btn btn-ghost" href="/api/export?type=viewers&format=csv">CSV</a>
+            <a id="exportViewersJson" class="btn btn-ghost" href="/api/export?type=viewers&format=json">JSON</a>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Penonton</th>
+                <th>Segmen</th>
+                <th>Status</th>
+                <th>Sesi</th>
+                <th>Interaksi</th>
+                <th>Chat</th>
+                <th>Like</th>
+                <th>Gift (Qty)</th>
+                <th>Koin</th>
+                <th>Terakhir Aktif</th>
+              </tr>
+            </thead>
+            <tbody id="viewersTableBody"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- TAB: CONTROL -->
+    <section id="tab-control" class="tab-panel">
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-header">
+            <h2>Koneksi TikTok LIVE</h2>
+            <span id="liveStateLabel" class="badge badge-muted">Terputus</span>
+          </div>
+          <p class="muted small" id="liveMessage">Belum terhubung. Untuk LIVE sungguhan, pastikan paket opsional <code>tiktok-live-connector</code> sudah terpasang.</p>
+          <form id="liveConnectForm" class="form-row">
+            <input id="liveUsername" type="text" placeholder="Username TikTok (tanpa @ atau dengan @)">
+            <button type="submit" class="btn btn-primary">Hubungkan LIVE</button>
+            <button type="button" id="btnLiveDisconnect" class="btn btn-ghost">Putus</button>
+          </form>
+
+
+        </article>
+
+        <article class="card" data-review hidden>
+          <div class="card-header">
+            <h2>Input Event Manual</h2>
+            <span class="muted">Uji pencatatan per interaksi</span>
+          </div>
+          <form id="manualEventForm" class="form-grid">
+            <label>Jenis
+              <select id="evType">
+                <option value="chat">Chat / Komentar</option>
+                <option value="like">Like</option>
+                <option value="gift">Gift</option>
+                <option value="follow">Follow</option>
+                <option value="share">Share</option>
+                <option value="join">Join</option>
+              </select>
+            </label>
+            <label>Nama Penonton
+              <input id="evName" type="text" placeholder="Contoh: Rina" required>
+            </label>
+            <label>Username / ID
+              <input id="evUserId" type="text" placeholder="Contoh: rina_id">
+            </label>
+            <label id="evTextWrap">Komentar
+              <input id="evText" type="text" placeholder="Halo kak, berapa harganya?">
+            </label>
+            <label id="evCountWrap" hidden>Jumlah Like / Qty
+              <input id="evCount" type="number" min="1" value="10">
+            </label>
+            <label id="evGiftNameWrap" hidden>Nama Gift
+              <input id="evGiftName" type="text" placeholder="Mawar">
+            </label>
+            <label id="evCoinsWrap" hidden>Koin Satuan
+              <input id="evCoins" type="number" min="0" value="1">
+            </label>
+            <div class="form-actions">
+              <button type="submit" class="btn btn-primary">Kirim &amp; Simpan Event</button>
+            </div>
+          </form>
+        </article>
+      </div>
+
+      <div class="grid-2" data-review hidden>
+        <article class="card">
+          <div class="card-header">
+            <h2>Manajemen Sesi &amp; Database</h2>
+            <div class="inline-actions">
+              <button id="btnBackupDb" class="btn btn-ghost">Backup SQLite</button>
+              <a id="exportAnalyticsJson" class="btn btn-ghost" href="/api/export?type=analytics&format=json">Export Analitik JSON</a>
+            </div>
+          </div>
+          <div class="table-wrap compact">
+            <table>
+              <thead>
+                <tr>
+                  <th>Sesi</th>
+                  <th>Mode</th>
+                  <th>Penonton</th>
+                  <th>Chat</th>
+                  <th>Like</th>
+                  <th>Koin</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="sessionsTableBody"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <h2>Diagnostik Event Masuk</h2>
+            <span id="diagCounters" class="muted small">0 masuk · 0 tersimpan</span>
+          </div>
+          <div class="table-wrap compact">
+            <table>
+              <thead>
+                <tr>
+                  <th>Waktu</th>
+                  <th>Jenis</th>
+                  <th>Status</th>
+                  <th>Penonton</th>
+                  <th>Detail</th>
+                </tr>
+              </thead>
+              <tbody id="diagnosticsBody"></tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
