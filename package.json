@@ -10,7 +10,8 @@
   "scripts": {
     "start": "node server.js",
     "db:init": "node scripts/init-db.js",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "terminal": "node scripts/terminal.js"
   },
   "dependencies": {
     "tiktok-live-connector": "^2.6.0"

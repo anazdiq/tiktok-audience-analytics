@@ -111,7 +111,7 @@ function parseFilter(searchParams) {
   };
 }
 
-export function createApp({ config = loadConfig(), connectorLoader } = {}) {
+export function createApp({ config = loadConfig(), connectorLoader, onLiveGift } = {}) {
   const store = new AnalyticsStore(config.dbPath, {
     timezone: config.timezone,
     maxNotesLength: config.limits?.maxNotesLength ?? 500,
@@ -226,6 +226,9 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
         for (const join of pendingJoins) handleIncomingEvent(join, { sessionId: connectorSessionId, mode: 'live' });
         pendingJoins = [];
         broadcast('sessions', { sessions: store.listSessions({ limit: 100 }), activeSessionId });
+      }
+      if (result.status === 'saved' && result.event?.type === 'gift') {
+        onLiveGift?.(result.event, result.sessionId);
       }
   }
 
@@ -442,6 +445,43 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
     return sendText(res, 200, csv, 'text/csv; charset=utf-8', `tiktok-viewers-${stamp}.csv`);
   }
 
+  async function connectLive(rawUsername) {
+    const body = { username: rawUsername };
+    const username = String(body.username || config.tiktok?.username || '').trim().replace(/^@+/, '');
+    if (!username) {
+      return { ok: false, error: 'Username TikTok wajib diisi.' };
+    }
+    if (connectorSessionId) {
+      store.endSession(connectorSessionId);
+      store.deleteSessionIfEmpty(connectorSessionId);
+    }
+    connectorSessionId = null;
+    pendingJoins = [];
+
+    connectedAt = null;
+    accountFirstConnectedAt = null;
+    pendingLiveEvents = [];
+    analyticsCache.clear();
+    const result = await liveAdapter.connect(username);
+    return { ...result, live: liveAdapter.getStatus(), activeSessionId };
+  }
+
+  function disconnectLive() {
+    liveAdapter.disconnect();
+    pendingJoins = [];
+    if (connectorSessionId) {
+      store.endSession(connectorSessionId);
+      store.deleteSessionIfEmpty(connectorSessionId);
+      connectorSessionId = null;
+    }
+    broadcast('sessions', { sessions: store.listSessions({ limit: 100 }), activeSessionId });
+    return { ok: true, live: liveAdapter.getStatus() };
+  }
+
+  function getLiveFilter() {
+    return resolveReadFilter(new URLSearchParams('view=realtime'));
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
@@ -636,40 +676,13 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
 
       if (method === 'POST' && pathname === '/api/live/connect') {
         const body = await readJsonBody(req, config.maxBodyBytes);
-        const username = String(body.username || config.tiktok?.username || '').trim().replace(/^@+/, '');
-        if (!username) {
-          return sendJson(res, 400, { ok: false, error: 'Username TikTok wajib diisi.' });
-        }
-        if (connectorSessionId) {
-          store.endSession(connectorSessionId);
-          store.deleteSessionIfEmpty(connectorSessionId);
-        }
-        connectorSessionId = null;
-        pendingJoins = [];
-
-        connectedAt = null;
-        accountFirstConnectedAt = null;
-        pendingLiveEvents = [];
-        analyticsCache.clear();
-        const result = await liveAdapter.connect(username);
-        return sendJson(res, result.ok ? 200 : 400, {
-          ...result,
-          live: liveAdapter.getStatus(),
-          activeSessionId,
-        });
+        const result = await connectLive(body.username);
+        return sendJson(res, result.ok ? 200 : 400, result);
       }
 
       if (method === 'POST' && pathname === '/api/live/disconnect') {
         await readJsonBody(req, config.maxBodyBytes);
-        liveAdapter.disconnect();
-        pendingJoins = [];
-        if (connectorSessionId) {
-          store.endSession(connectorSessionId);
-          store.deleteSessionIfEmpty(connectorSessionId);
-          connectorSessionId = null;
-        }
-        broadcast('sessions', { sessions: store.listSessions({ limit: 100 }), activeSessionId });
-        return sendJson(res, 200, { ok: true, live: liveAdapter.getStatus() });
+        return sendJson(res, 200, disconnectLive());
       }
 
       if (method === 'POST' && pathname === '/api/summaries/generate') {
@@ -765,7 +778,7 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
     store.close();
   }
 
-  return { server, store, engine, liveAdapter, close };
+  return { server, store, engine, liveAdapter, connectLive, disconnectLive, getLiveFilter, close };
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
