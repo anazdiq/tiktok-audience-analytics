@@ -85,7 +85,9 @@ npm start
 ## 4. Cara Beralih Mode
 
 ### A. Tampilan dan Review
-Dashboard menampilkan sesi TikTok LIVE aktif secara default. Klik **Aktifkan Review** untuk melihat riwayat tersimpan, retensi, dan input manual. Sesi tanpa interaksi tidak disimpan.
+Dashboard menampilkan sesi TikTok LIVE aktif secara default. Klik **Aktifkan Review** untuk melihat riwayat tersimpan dan retensi. Pilih mode, akun, dan sesi untuk menyaring data. Sesi tanpa interaksi tidak disimpan.
+
+Nama sesi LIVE menggunakan format `[LIVE] @username (dd-mm-yy:hh-mm-ss)`. Waktu berasal dari koneksi pertama akun ke aplikasi, mengikuti zona waktu konfigurasi. Sesi berikutnya untuk akun yang sama memakai waktu pertama tersebut. Statistik penonton diperbarui per sesi dan per user_id. Review menyimpan cache singkat untuk data aktif serta cache lebih lama untuk sesi selesai.
 
 ### B. Koneksi TikTok LIVE
 1. Pasang paket opsional terlebih dahulu:
@@ -114,9 +116,11 @@ Dashboard menampilkan sesi TikTok LIVE aktif secara default. Klik **Aktifkan Rev
 | **Dokumentasi Like** | Daftar peringkat siapa saja yang memberi like, total like, jumlah event tap, interaksi lain (chat/gift), segmen, dan waktu aktif terakhir. |
 | **Dokumentasi Gift** | Peringkat pemberi gift, distribusi jenis gift (nama, qty, pengirim unik, total koin), dan riwayat transaksi gift detail. |
 | **Direktori Penonton** | Tabel lengkap seluruh penonton dengan filter segmen (`Super Fan`, `Gifter`, `Chatter`, `Liker`, `Kembali`, `Pengamat`), pencarian, dan pengurutan. |
-| **Kontrol LIVE** | Koneksi LIVE, form input manual, manajemen sesi, backup database SQLite, dan diagnostik event masuk. |
+| **Kontrol LIVE** | Koneksi LIVE, manajemen sesi, backup database SQLite, dan diagnostik event masuk. |
 
 ---
+
+Header dashboard menampilkan nama akun dan username host LIVE, serta foto profil jika disediakan konektor. ID akun tetap dipakai secara internal untuk pencatatan.
 
 ## 6. Struktur Database SQLite
 
@@ -144,4 +148,7 @@ Disimpan di `data/analytics.db` (mode WAL, `foreign_keys = ON`):
 - **Port `3000` sudah dipakai:** Jalankan dengan port lain, contoh `$env:PORT="3010"; npm start`.
 - **Pesan `tiktok-live-connector belum terpasang`:** Jalankan `npm install tiktok-live-connector` jika ingin menarik data LIVE asli.
 - **Rangkuman AI menampilkan `local-fallback`:** Pastikan Ollama berjalan di `http://127.0.0.1:11434` (atau `AI_BASE_URL`, `AI_MODEL`, dan `AI_API_KEY` sudah benar untuk API online).
-- **Data terasa tercampur antara uji coba dan asli:** Gunakan filter **Mode** (`LIVE Asli` vs `Input Manual`) di pojok kanan atas dashboard.
+- **Data terasa tercampur antara uji coba dan asli:** Gunakan filter **Mode**, **Nama Akun yang Dipilih**, dan **Sesi** di dashboard Review.
+## Inisialisasi database di komputer lain
+
+Setelah mengunduh proyek, jalankan `npm install` lalu `npm start`. Database SQLite dibuat otomatis di `data/analytics.db` jika belum ada. Untuk membuatnya lebih awal, jalankan `npm run db:init`. Database yang sudah ada dipertahankan. Setiap komputer menggunakan file lokalnya sendiri.

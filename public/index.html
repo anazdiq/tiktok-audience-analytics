@@ -17,8 +17,10 @@
     </div>
 
     <div class="host-identity" aria-label="Akun TikTok LIVE">
-      <strong id="hostUsername">Username belum terhubung</strong>
-      <span id="hostUserId">user_id belum tersedia</span>
+      <span class="identity-title">Nama Akun &amp; username</span>
+      <strong id="hostUsername">Akun belum terhubung</strong>
+      <span id="hostHandle">Username belum tersedia</span>
+      <img id="hostAvatar" class="host-avatar" alt="Foto profil host" referrerpolicy="no-referrer" hidden>
     </div>
 
     <div class="topbar-controls">
@@ -27,8 +29,11 @@
         <select id="filterMode">
           <option value="all">Semua Mode</option>
           <option value="live">LIVE Asli</option>
-          <option value="practice">Input Manual</option>
         </select>
+      </div>
+      <div class="filter-group" data-review hidden>
+        <label for="filterAccount">Nama Akun yang Dipilih</label>
+        <select id="filterAccount"><option value="all">Semua Akun</option></select>
       </div>
       <div class="filter-group" data-review hidden>
         <label for="filterSession">Sesi</label>
@@ -169,8 +174,8 @@
       <div class="grid-2">
         <article class="card">
           <div class="card-header">
-            <h2>Kata Kunci &amp; Topik Teratas</h2>
-            <span class="muted">Berdasarkan frekuensi unik per komentar</span>
+            <h2>Kata Kunci Teratas</h2>
+            <span class="muted">Jumlah kemunculan kata di seluruh chat sesi terpilih</span>
           </div>
           <div id="keywordBars" class="bar-list"></div>
           <div class="divider"></div>
@@ -204,7 +209,7 @@
 
       <article class="card">
         <div class="card-header">
-          <h2>Log Semua Percakapan (Chat)</h2>
+          <h2>Log Percakapan (25 Teratas)</h2>
           <div class="inline-actions">
             <input id="chatSearch" type="search" placeholder="Cari komentar atau nama...">
             <label class="checkbox-label">
@@ -223,11 +228,13 @@
                 <th>Username</th>
                 <th>Komentar</th>
                 <th>Tipe</th>
+                <th>Frekuensi Chat Penonton</th>
               </tr>
             </thead>
             <tbody id="chatsTableBody"></tbody>
           </table>
         </div>
+        <p class="muted small">Tabel menampilkan 25 hasil teratas sesuai urutan header. Frekuensi chat dihitung per penonton pada hasil filter. Pencarian dan filter pertanyaan hanya menyaring tabel. Kata kunci mencakup seluruh chat sesi terpilih, dengan kata umum dan kata di bawah 3 karakter diabaikan.</p>
       </article>
     </section>
 
@@ -235,7 +242,7 @@
     <section id="tab-likes" class="tab-panel">
       <article class="card">
         <div class="card-header">
-          <h2>Dokumentasi Siapa yang Like</h2>
+          <h2>Dokumentasi Like (25 Teratas)</h2>
           <div class="inline-actions">
             <input id="likerSearch" type="search" placeholder="Cari nama atau username...">
             <a id="exportLikersCsv" class="btn btn-ghost" href="/api/export?type=likers&format=csv">CSV</a>
@@ -268,7 +275,7 @@
       <div class="grid-2">
         <article class="card">
           <div class="card-header">
-            <h2>Peringkat Pemberi Gift</h2>
+            <h2>Pemberi Gift (25 Teratas)</h2>
             <div class="inline-actions">
               <input id="gifterSearch" type="search" placeholder="Cari nama atau gift...">
               <a id="exportGiftersCsv" class="btn btn-ghost" href="/api/export?type=gifters&format=csv">CSV</a>
@@ -294,13 +301,15 @@
         <article class="card">
           <div class="card-header">
             <h2>Distribusi Jenis Gift</h2>
-            <span class="muted">Diurutkan dari total koin</span>
+            <span class="muted">Semua jenis gift dalam filter aktif. Klik header untuk mengurutkan.</span>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>Nama Gift</th>
+                  <th>Transaksi</th>
+                  <th>Koin Satuan Tertinggi</th>
                   <th>Qty</th>
                   <th>Pengirim Unik</th>
                   <th>Total Koin</th>
@@ -314,7 +323,7 @@
 
       <article class="card">
         <div class="card-header">
-          <h2>Riwayat Transaksi Gift Detail</h2>
+          <h2>Transaksi Gift</h2>
           <div class="inline-actions">
             <a id="exportGiftLogsCsv" class="btn btn-ghost" href="/api/export?type=gifts&format=csv">CSV</a>
             <a id="exportGiftLogsJson" class="btn btn-ghost" href="/api/export?type=gifts&format=json">JSON</a>
@@ -331,11 +340,17 @@
                 <th>Qty</th>
                 <th>Koin Satuan</th>
                 <th>Total Koin</th>
+                <th>Frekuensi Pengirim</th>
               </tr>
             </thead>
             <tbody id="giftLogsBody"></tbody>
           </table>
         </div>
+        <nav class="gift-pagination" aria-label="Halaman transaksi gift">
+          <button id="giftPagePrev" class="btn btn-ghost" type="button">Sebelumnya</button>
+          <span id="giftPageInfo" aria-live="polite">Halaman 1</span>
+          <button id="giftPageNext" class="btn btn-ghost" type="button">Berikutnya</button>
+        </nav>
       </article>
     </section>
 
@@ -343,7 +358,7 @@
     <section id="tab-viewers" class="tab-panel">
       <article class="card">
         <div class="card-header">
-          <h2>Direktori &amp; Persebaran Semua Penonton</h2>
+          <h2>Direktori Penonton (25 Teratas)</h2>
           <div class="inline-actions">
             <input id="viewerSearch" type="search" placeholder="Cari nama / username / ID...">
             <select id="viewerSegmentFilter">
@@ -355,14 +370,6 @@
               <option value="liker">Semua Liker</option>
               <option value="returning">Penonton Kembali</option>
               <option value="passive">Pengamat (Join Saja)</option>
-            </select>
-            <select id="viewerSort">
-              <option value="interactions">Urut: Total Interaksi</option>
-              <option value="coins">Urut: Total Koin</option>
-              <option value="likes">Urut: Total Like</option>
-              <option value="chats">Urut: Jumlah Chat</option>
-              <option value="sessions">Urut: Frekuensi Sesi</option>
-              <option value="recent">Urut: Terbaru</option>
             </select>
             <a id="exportViewersCsv" class="btn btn-ghost" href="/api/export?type=viewers&format=csv">CSV</a>
             <a id="exportViewersJson" class="btn btn-ghost" href="/api/export?type=viewers&format=json">JSON</a>
@@ -408,45 +415,7 @@
 
         </article>
 
-        <article class="card" data-review hidden>
-          <div class="card-header">
-            <h2>Input Event Manual</h2>
-            <span class="muted">Uji pencatatan per interaksi</span>
-          </div>
-          <form id="manualEventForm" class="form-grid">
-            <label>Jenis
-              <select id="evType">
-                <option value="chat">Chat / Komentar</option>
-                <option value="like">Like</option>
-                <option value="gift">Gift</option>
-                <option value="follow">Follow</option>
-                <option value="share">Share</option>
-                <option value="join">Join</option>
-              </select>
-            </label>
-            <label>Nama Penonton
-              <input id="evName" type="text" placeholder="Contoh: Rina" required>
-            </label>
-            <label>Username / ID
-              <input id="evUserId" type="text" placeholder="Contoh: rina_id">
-            </label>
-            <label id="evTextWrap">Komentar
-              <input id="evText" type="text" placeholder="Halo kak, berapa harganya?">
-            </label>
-            <label id="evCountWrap" hidden>Jumlah Like / Qty
-              <input id="evCount" type="number" min="1" value="10">
-            </label>
-            <label id="evGiftNameWrap" hidden>Nama Gift
-              <input id="evGiftName" type="text" placeholder="Mawar">
-            </label>
-            <label id="evCoinsWrap" hidden>Koin Satuan
-              <input id="evCoins" type="number" min="0" value="1">
-            </label>
-            <div class="form-actions">
-              <button type="submit" class="btn btn-primary">Kirim &amp; Simpan Event</button>
-            </div>
-          </form>
-        </article>
+
       </div>
 
       <div class="grid-2" data-review hidden>

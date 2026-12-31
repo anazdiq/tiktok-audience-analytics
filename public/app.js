@@ -1,3 +1,5 @@
+import { reviewSort, setupReviewSorting } from './review-sort.js';
+
 const SEGMENT_COLORS = {
   superfan: '#fbbf24',
   gifter_chat: '#f59e0b',
@@ -32,10 +34,15 @@ const TIER_COLORS = {
 
 const state = {
   activeTab: 'overview',
+  giftPage: 1,
   review: false,
   refreshVersion: 0,
   streamReady: false,
   mode: 'all',
+  account: 'all',
+  accounts: [],
+  sessionOptions: [],
+  refreshTimer: null,
   sessionId: 'all',
   activeSessionId: null,
   sessions: [],
@@ -121,6 +128,7 @@ function showToast(message, isError = false) {
 function filterQuery(extra = {}) {
   const params = new URLSearchParams();
   if (!state.review) params.set('view', 'realtime');
+  if (state.review && state.account !== 'all') params.set('account', state.account);
   if (state.review && state.mode !== 'all') params.set('mode', state.mode);
   if (state.review && state.sessionId !== 'all') params.set('sessionId', state.sessionId);
   for (const [k, v] of Object.entries(extra)) {
@@ -172,8 +180,18 @@ function updateExportLinks() {
 function renderLiveBadge(live) {
   if (!live) return;
   const connected = live.state === 'connected';
-  $('hostUsername').textContent = connected ? `@${live.username}` : 'Username belum terhubung';
-  $('hostUserId').textContent = connected ? (live.userId ? `user_id: ${live.userId}` : 'user_id belum tersedia') : 'user_id belum tersedia';
+  $('hostUsername').textContent = connected ? (live.accountName || 'Nama akun belum tersedia') : 'Akun belum terhubung';
+  $('hostHandle').textContent = connected ? `@${live.username}` : 'Username belum tersedia';
+  const avatar = $('hostAvatar');
+  const url = connected ? live.avatarUrl : null;
+  if (url && url.startsWith('https://')) {
+    if (avatar.getAttribute('src') !== url) avatar.src = url;
+    avatar.hidden = false;
+    avatar.onerror = () => { avatar.hidden = true; };
+  } else {
+    avatar.hidden = true;
+    avatar.removeAttribute('src');
+  }
   const badge = $('liveBadge');
   const label = $('liveStateLabel');
   const msg = $('liveMessage');
@@ -199,7 +217,7 @@ function updateViewNotice(live = state.live) {
   notice.textContent = state.review
     ? 'Mode review aktif. Pilih mode dan sesi untuk melihat data tersimpan.'
     : live?.state === 'connected'
-      ? `Realtime TikTok @${live.username} � hanya sesi koneksi saat ini.`
+      ? `Realtime TikTok @${live.username} · hanya sesi koneksi saat ini.`
       : 'Belum ada koneksi TikTok LIVE aktif. Hubungkan akun melalui Kontrol LIVE untuk mulai menerima interaksi.';
 }
 
@@ -207,7 +225,9 @@ function setReview(enabled) {
   state.review = enabled;
   document.body.classList.toggle('awaiting-live', !enabled && !state.streamReady);
   state.mode = 'all';
+  state.account = 'all';
   state.sessionId = 'all';
+  $('filterAccount').value = 'all';
   $('filterMode').value = 'all';
   $('filterSession').value = 'all';
   $('btnReview').textContent = enabled ? 'Tutup Review' : 'Aktifkan Review';
@@ -220,20 +240,38 @@ function setReview(enabled) {
   }
 }
 
+function renderAccounts() {
+  const select = $('filterAccount');
+  select.replaceChildren(el('option', { value: 'all', textContent: 'Semua Akun' }));
+  for (const a of state.accounts) {
+    const label = a.accountName ? `${a.accountName} (@${a.username})` : `@${a.username}`;
+    select.appendChild(el('option', { value: a.key, textContent: label }));
+  }
+  if (!state.accounts.some(a => a.key === state.account)) state.account = 'all';
+  select.value = state.account;
+}
+
+async function loadSessionOptions() {
+  const query = new URLSearchParams({ mode: state.mode, account: state.account });
+  const data = await apiGet(`/api/sessions?${query}`);
+  if (query.toString() !== new URLSearchParams({ mode: state.mode, account: state.account }).toString()) return;
+  state.sessionOptions = data.sessions || [];
+  renderSessions();
+}
+
 function renderSessions() {
   const select = $('filterSession');
   const prev = state.sessionId;
   select.innerHTML = '';
   select.appendChild(el('option', { value: 'all', textContent: 'Semua Sesi' }));
-  for (const s of state.sessions) {
-    const modeTag = s.mode === 'live' ? '[LIVE]' : '[SIM]';
+  for (const s of state.sessionOptions) {
     const opt = el('option', {
       value: String(s.id),
-      textContent: `${modeTag} ${s.label} (${fmtNum(s.interacting_viewers)} int)`,
+      textContent: `${s.label} · #${s.id} (${fmtNum(s.interacting_viewers)} int)`,
     });
     select.appendChild(opt);
   }
-  if (prev === 'all' || state.sessions.some((s) => String(s.id) === String(prev))) {
+  if (prev === 'all' || state.sessionOptions.some((s) => String(s.id) === String(prev))) {
     select.value = prev;
   } else {
     state.sessionId = 'all';
@@ -242,12 +280,12 @@ function renderSessions() {
 
   const tbody = $('sessionsTableBody');
   tbody.innerHTML = '';
-  if (state.sessions.length === 0) {
+  if (state.sessionOptions.length === 0) {
     tbody.appendChild(el('tr', {}, el('td', { colspan: '7', className: 'empty-state', textContent: 'Belum ada sesi dengan interaksi.' })));
     return;
   }
 
-  for (const s of state.sessions) {
+  for (const s of state.sessionOptions) {
     const isActive = s.id === state.activeSessionId;
     const modeBadge = el('span', {
       className: s.mode === 'live' ? 'badge badge-emerald' : 'badge badge-cyan',
@@ -606,10 +644,10 @@ function renderAnalytics(a) {
   // Keywords & Sentiment
   renderBarList(
     $('keywordBars'),
-    a.conversation.topKeywords.slice(0, 10).map((k) => ({
+    a.conversation.topKeywords.map((k) => ({
       label: k.word,
       value: k.count,
-      meta: `${k.count} komentar`,
+      meta: `${fmtNum(k.count)} kemunculan`,
     })),
     { emptyText: 'Belum ada kata kunci dominan.', colorFn: () => '#a78bfa' },
   );
@@ -682,13 +720,14 @@ async function loadChats() {
   const q = filterQuery({
     search: $('chatSearch').value.trim(),
     questionsOnly: $('chatQuestionsOnly').checked ? '1' : '',
-    limit: 300,
+    limit: 25,
+    ...reviewSort('chatsTableBody'),
   });
   const data = await apiGet(`/api/chats?${q}`);
   const tbody = $('chatsTableBody');
   tbody.innerHTML = '';
   if (!data.chats.length) {
-    tbody.appendChild(el('tr', {}, el('td', { colspan: '5', className: 'empty-state', textContent: 'Belum ada percakapan tercatat.' })));
+    tbody.appendChild(el('tr', {}, el('td', { colspan: '6', className: 'empty-state', textContent: 'Belum ada percakapan tercatat.' })));
     return;
   }
   for (const c of data.chats) {
@@ -701,12 +740,13 @@ async function loadChats() {
         className: c.isQuestion ? 'badge badge-violet' : 'badge badge-muted',
         textContent: c.isQuestion ? 'Pertanyaan' : 'Komentar',
       })),
+      el('td', { textContent: fmtNum(c.frequency) }),
     ]));
   }
 }
 
 async function loadLikers() {
-  const q = filterQuery({ search: $('likerSearch').value.trim(), limit: 500 });
+  const q = filterQuery({ search: $('likerSearch').value.trim(), limit: 25, ...reviewSort('likersTableBody') });
   const data = await apiGet(`/api/likers?${q}`);
   const tbody = $('likersTableBody');
   tbody.innerHTML = '';
@@ -730,7 +770,11 @@ async function loadLikers() {
 }
 
 async function loadGifters() {
-  const q = filterQuery({ search: $('gifterSearch').value.trim(), limit: 500 });
+  const catalog = reviewSort('giftCatalogBody');
+  const logs = reviewSort('giftLogsBody');
+  const q = filterQuery({ search: $('gifterSearch').value.trim(), limit: 25,
+    ...reviewSort('giftersTableBody'), catalogSort: catalog.sort, catalogDirection: catalog.direction,
+    logsSort: logs.sort, logsDirection: logs.direction, logsPage: state.giftPage });
   const data = await apiGet(`/api/gifters?${q}`);
 
   const gBody = $('giftersTableBody');
@@ -753,11 +797,13 @@ async function loadGifters() {
   const cBody = $('giftCatalogBody');
   cBody.innerHTML = '';
   if (!data.catalog.length) {
-    cBody.appendChild(el('tr', {}, el('td', { colspan: '4', className: 'empty-state', textContent: 'Belum ada jenis gift.' })));
+    cBody.appendChild(el('tr', {}, el('td', { colspan: '6', className: 'empty-state', textContent: 'Belum ada jenis gift.' })));
   } else {
     for (const item of data.catalog) {
       cBody.appendChild(el('tr', {}, [
         el('td', {}, el('strong', { textContent: item.giftName })),
+        el('td', { textContent: fmtNum(item.txCount) }),
+        el('td', {}, el('strong', { textContent: fmtNum(item.maxCoinsEach) })),
         el('td', { textContent: fmtNum(item.totalQty) }),
         el('td', { textContent: fmtNum(item.uniqueSenders) }),
         el('td', {}, el('strong', { textContent: fmtNum(item.totalCoins) })),
@@ -765,10 +811,15 @@ async function loadGifters() {
     }
   }
 
+  const pagination = data.logPagination;
+  state.giftPage = pagination.page;
+  $('giftPageInfo').textContent = `Halaman ${fmtNum(pagination.page)} dari ${fmtNum(pagination.pages)} · ${fmtNum(pagination.total)} transaksi`;
+  $('giftPagePrev').disabled = pagination.page <= 1;
+  $('giftPageNext').disabled = pagination.page >= pagination.pages;
   const lBody = $('giftLogsBody');
   lBody.innerHTML = '';
   if (!data.logs.length) {
-    lBody.appendChild(el('tr', {}, el('td', { colspan: '7', className: 'empty-state', textContent: 'Belum ada transaksi gift.' })));
+    lBody.appendChild(el('tr', {}, el('td', { colspan: '8', className: 'empty-state', textContent: 'Belum ada transaksi gift.' })));
   } else {
     for (const log of data.logs) {
       lBody.appendChild(el('tr', {}, [
@@ -779,6 +830,7 @@ async function loadGifters() {
         el('td', { textContent: fmtNum(log.count) }),
         el('td', { textContent: fmtNum(log.coinsEach) }),
         el('td', {}, el('strong', { textContent: fmtNum(log.totalCoins) })),
+        el('td', { textContent: fmtNum(log.frequency) }),
       ]));
     }
   }
@@ -788,8 +840,8 @@ async function loadViewers() {
   const q = filterQuery({
     search: $('viewerSearch').value.trim(),
     segment: $('viewerSegmentFilter').value,
-    sort: $('viewerSort').value,
-    limit: 500,
+    ...reviewSort('viewersTableBody'),
+    limit: 25,
   });
   const data = await apiGet(`/api/viewers?${q}`);
   const tbody = $('viewersTableBody');
@@ -843,12 +895,14 @@ async function refreshStateAndData() {
   const st = await apiGet('/api/state');
   state.activeSessionId = st.activeSessionId;
   state.sessions = st.sessions || [];
+  state.accounts = st.accounts || [];
+  renderAccounts();
   state.live = st.live;
   state.diagnostics = st.diagnostics;
 
   renderLiveBadge(st.live);
   if (state.review) {
-    renderSessions();
+    await loadSessionOptions();
     renderDiagnostics(st.diagnostics);
   }
   await refreshAll();
@@ -861,6 +915,7 @@ async function triggerSummary(selectId) {
     const res = await apiPost('/api/summaries/generate', {
       sessionId: state.sessionId,
       mode: state.mode,
+      account: state.account,
       provider,
     });
     await loadSummaries();
@@ -896,19 +951,6 @@ function setupTabs() {
   }
 }
 
-function setupManualEventFields() {
-  const typeSelect = $('evType');
-  const sync = () => {
-    const t = typeSelect.value;
-    $('evTextWrap').hidden = t !== 'chat';
-    $('evCountWrap').hidden = !(t === 'like' || t === 'gift');
-    $('evGiftNameWrap').hidden = t !== 'gift';
-    $('evCoinsWrap').hidden = t !== 'gift';
-  };
-  typeSelect.addEventListener('change', sync);
-  sync();
-}
-
 function debounce(fn, ms = 220) {
   let timer = null;
   return (...args) => {
@@ -940,7 +982,10 @@ function connectSse() {
         state.diagnostics = data.diagnostics;
         if (state.review) renderDiagnostics(data.diagnostics);
       }
-      await refreshAll();
+      if (!state.refreshTimer) state.refreshTimer = setTimeout(() => {
+        state.refreshTimer = null;
+        refreshAll().catch(() => {});
+      }, 1000);
     } catch {
       // ignore transient parse error
     }
@@ -950,8 +995,10 @@ function connectSse() {
     try {
       const data = JSON.parse(evt.data);
       state.sessions = data.sessions || [];
+      state.accounts = data.accounts || state.accounts;
+      renderAccounts();
       state.activeSessionId = data.activeSessionId;
-      if (state.review) renderSessions();
+      if (state.review) loadSessionOptions().catch(() => {});
     } catch {
       // ignore
     }
@@ -989,6 +1036,15 @@ function bindEvents() {
   });
   $('filterMode').addEventListener('change', async (e) => {
     state.mode = e.target.value;
+    state.sessionId = 'all';
+    await loadSessionOptions();
+    await refreshAll();
+  });
+
+  $('filterAccount').addEventListener('change', async (e) => {
+    state.account = e.target.value;
+    state.sessionId = 'all';
+    await loadSessionOptions();
     await refreshAll();
   });
 
@@ -1003,10 +1059,13 @@ function bindEvents() {
   $('chatSearch').addEventListener('input', debounce(() => loadChats().catch((e) => showToast(e.message, true))));
   $('chatQuestionsOnly').addEventListener('change', () => loadChats().catch((e) => showToast(e.message, true)));
   $('likerSearch').addEventListener('input', debounce(() => loadLikers().catch((e) => showToast(e.message, true))));
-  $('gifterSearch').addEventListener('input', debounce(() => loadGifters().catch((e) => showToast(e.message, true))));
+  const reloadGiftPage = () => loadGifters().catch((e) => showToast(e.message, true));
+  $('giftPagePrev').addEventListener('click', () => { state.giftPage = Math.max(1, state.giftPage - 1); reloadGiftPage(); });
+  $('giftPageNext').addEventListener('click', () => { state.giftPage++; reloadGiftPage(); });
+  document.addEventListener('gift-log-sort', () => { state.giftPage = 1; });
+  $('gifterSearch').addEventListener('input', debounce(() => { state.giftPage = 1; reloadGiftPage(); }));
   $('viewerSearch').addEventListener('input', debounce(() => loadViewers().catch((e) => showToast(e.message, true))));
   $('viewerSegmentFilter').addEventListener('change', () => loadViewers().catch((e) => showToast(e.message, true)));
-  $('viewerSort').addEventListener('change', () => loadViewers().catch((e) => showToast(e.message, true)));
 
   $('liveConnectForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1034,40 +1093,6 @@ function bindEvents() {
     }
   });
 
-  $('manualEventForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const type = $('evType').value;
-    const name = $('evName').value.trim();
-    const userId = $('evUserId').value.trim() || name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-    const payload = {
-      type,
-      userId,
-      uniqueId: userId,
-      nickname: name,
-    };
-    if (type === 'chat') payload.text = $('evText').value.trim();
-    if (type === 'like') payload.count = Number($('evCount').value) || 1;
-    if (type === 'gift') {
-      payload.giftName = $('evGiftName').value.trim() || 'Mawar';
-      payload.count = Number($('evCount').value) || 1;
-      payload.coinsEach = Number($('evCoins').value) || 1;
-      payload.repeatEnd = true;
-    }
-
-    try {
-      const res = await apiPost('/api/events', { event: payload, mode: 'practice' });
-      if (res.status === 'saved') {
-        showToast(`Event ${type} dari ${name} tersimpan.`);
-        if (type === 'chat') $('evText').value = '';
-        await refreshStateAndData();
-      } else {
-        showToast(`Event tidak disimpan (${res.reason || res.status}).`, true);
-      }
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
   $('btnBackupDb').addEventListener('click', async () => {
     try {
       const res = await apiPost('/api/backup', {});
@@ -1081,7 +1106,8 @@ function bindEvents() {
 async function init() {
   setReview(false);
   setupTabs();
-  setupManualEventFields();
+  setupReviewSorting({ chats: loadChats, likes: loadLikers, gifts: loadGifters, viewers: loadViewers },
+    err => showToast(err.message, true));
   bindEvents();
   connectSse();
   try {

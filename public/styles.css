@@ -610,3 +610,29 @@ code {
   .topbar { display: grid; grid-template-columns: 1fr auto 1fr; }
   .topbar-controls { justify-content: flex-end; }
 }
+
+.host-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
+  justify-self: center;
+}
+
+.chat-pagination { margin-top: 12px; align-items: center; }
+
+.sort-heading {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+  text-align: left;
+  white-space: nowrap;
+}
+th[aria-sort="ascending"], th[aria-sort="descending"] { color: var(--cyan); }
+.sort-heading:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+
+.gift-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+.gift-pagination button:disabled { opacity: .45; cursor: default; }

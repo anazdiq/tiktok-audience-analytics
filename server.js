@@ -2,8 +2,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { loadConfig, ROOT_DIR } from './lib/config.js';
-import { AnalyticsStore } from './lib/store.js';
+import { loadConfig, ROOT_DIR, formatSessionLabel } from './lib/config.js';
+import { AnalyticsStore, sortReviewRows } from './lib/store.js';
 import { InteractionEngine, computeAnalytics } from './lib/engine.js';
 import { generateSummary } from './lib/summarizer.js';
 import { TikTokLiveAdapter } from './adapter/live.js';
@@ -107,6 +107,7 @@ function parseFilter(searchParams) {
     sessionId,
     mode: mode === 'live' || mode === 'practice' ? mode : 'all',
     day,
+    account: searchParams.get('account') || 'all',
   };
 }
 
@@ -126,6 +127,24 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
   let lastLiveSessionId = null;
   let connectorSessionId = null;
   let pendingJoins = [];
+  let connectedAt = null;
+  let accountFirstConnectedAt = null;
+  let pendingLiveEvents = [];
+  const analyticsCache = new Map();
+
+  function cachedAnalytics(filter) {
+    const key = JSON.stringify(filter);
+    const entry = analyticsCache.get(key);
+    if (entry && entry.expires > Date.now()) return entry.value;
+    const value = computeAnalytics(store, config, filter);
+    const session = filter.sessionId && filter.sessionId !== 'all' && filter.sessionId !== 'none'
+      ? store.getSession(Number(filter.sessionId)) : null;
+    const ttl = session?.ended_at || (!connectorSessionId && liveAdapter.getStatus().state !== 'connected') ? 300000 : 1500;
+    analyticsCache.delete(key);
+    if (analyticsCache.size >= 32) analyticsCache.delete(analyticsCache.keys().next().value);
+    analyticsCache.set(key, { value, expires: Date.now() + ttl });
+    return value;
+  }
 
   // Select the latest stored session for review.
   const existingSessions = store.listSessions({ limit: 1 });
@@ -135,6 +154,7 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
 
   function broadcast(eventName, payload) {
     if (sseClients.size === 0) return;
+    if (eventName === 'sessions') payload = { ...payload, accounts: store.listAccounts() };
     const msg = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
     for (const res of sseClients) {
       if (res.destroyed || res.writableEnded) {
@@ -160,7 +180,7 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
         diagnostics: engine.getDiagnostics(),
         lastEvent: lastDiagnostic,
       });
-    }, 120);
+    }, 750);
     notifyTimer.unref?.();
   }
 
@@ -171,14 +191,13 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
     if (!targetSession) {
       return { ok: false, status: 'error', reason: 'session-not-found' };
     }
+    if (targetSession.id !== connectorSessionId) analyticsCache.clear();
     const result = engine.processEvent(raw, targetSession.id);
     scheduleAnalyticsPing(result.diagnostic);
     return { ...result, sessionId: targetSession.id };
   }
 
-  const liveAdapter = new TikTokLiveAdapter(config, {
-    connectorLoader,
-    onEvent: (rawEvent) => {
+  function processLiveEvent(rawEvent) {
       // Keep joins in memory until the first real interaction.
       if (!connectorSessionId && rawEvent.type === 'join') {
         pendingJoins.push(rawEvent);
@@ -188,7 +207,11 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
       let created = false;
       if (!connectorSessionId) {
         const username = liveAdapter.getStatus().username;
-        const session = store.createSession({ label: `Live @${username}`, username, mode: 'live' });
+        const status = liveAdapter.getStatus();
+        const session = store.createSession({
+          label: formatSessionLabel(username, accountFirstConnectedAt || connectedAt, config.timezone), username,
+          userId: status.userId, accountName: status.accountName, mode: 'live', startedAt: connectedAt,
+        });
         connectorSessionId = session.id;
         activeSessionId = session.id;
         created = true;
@@ -204,8 +227,31 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
         pendingJoins = [];
         broadcast('sessions', { sessions: store.listSessions({ limit: 100 }), activeSessionId });
       }
+  }
+
+  const liveAdapter = new TikTokLiveAdapter(config, {
+    connectorLoader,
+    onEvent: (rawEvent) => {
+      if (!connectedAt) {
+        pendingLiveEvents.push(rawEvent);
+        if (pendingLiveEvents.length > 1000) pendingLiveEvents.shift();
+        return;
+      }
+      processLiveEvent(rawEvent);
     },
     onStatus: (status) => {
+      if (status.state === 'connected') {
+        if (!connectedAt) connectedAt = Date.now();
+        accountFirstConnectedAt = store.registerLiveAccount(status, connectedAt);
+        const queued = pendingLiveEvents;
+        pendingLiveEvents = [];
+        for (const event of queued) processLiveEvent(event);
+      }
+      if (status.state === 'connected' && status.userId && status.username) {
+        store.db.prepare(`UPDATE sessions SET user_id = ?
+          WHERE mode = 'live' AND lower(username) = lower(?) AND user_id IS NULL`)
+          .run(status.userId, status.username);
+      }
       if (status.state === 'disconnected') {
         if (connectorSessionId) {
           store.endSession(connectorSessionId);
@@ -213,6 +259,10 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
           connectorSessionId = null;
         }
         pendingJoins = [];
+        pendingLiveEvents = [];
+        connectedAt = null;
+        accountFirstConnectedAt = null;
+        analyticsCache.clear();
       }
       broadcast('live-status', status);
     },
@@ -428,7 +478,8 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
           timezone: config.timezone,
           activeSessionId,
           activeSession: activeSessionId ? store.getSession(activeSessionId) : null,
-          sessions: store.listSessions({ limit: 100 }),
+          sessions: store.listSessions({ limit: 500 }),
+          accounts: store.listAccounts(),
           live: liveAdapter.getStatus(),
           diagnostics: engine.getDiagnostics(),
           ai: {
@@ -446,13 +497,13 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
         const mode = url.searchParams.get('mode') || 'all';
         return sendJson(res, 200, {
           activeSessionId,
-          sessions: store.listSessions({ mode, limit: 200 }),
+          sessions: store.listSessions({ mode, account: url.searchParams.get('account') || 'all', limit: 500 }),
         });
       }
 
       if (method === 'GET' && pathname === '/api/analytics') {
         const filter = resolveReadFilter(url.searchParams);
-        return sendJson(res, 200, computeAnalytics(store, config, filter));
+        return sendJson(res, 200, cachedAnalytics(filter));
       }
 
       if (method === 'GET' && pathname === '/api/chats') {
@@ -460,25 +511,36 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
         const search = url.searchParams.get('search') || '';
         const questionsOnly = url.searchParams.get('questionsOnly') === '1' || url.searchParams.get('questionsOnly') === 'true';
         const limit = Number.parseInt(url.searchParams.get('limit') || '300', 10);
-        const chats = store.listChats(filter, { search, questionsOnly, limit });
-        return sendJson(res, 200, { chats, total: chats.length });
+        const offset = Math.max(0, Number.parseInt(url.searchParams.get('offset') || '0', 10) || 0);
+        const sort = url.searchParams.get('sort') || '';
+        const direction = url.searchParams.get('direction') || 'desc';
+        const options = { search, questionsOnly, limit, offset, sort, direction };
+        const chats = store.listChats(filter, options);
+        return sendJson(res, 200, { chats, total: store.countChats(filter, options) });
       }
 
       if (method === 'GET' && pathname === '/api/likers') {
         const filter = resolveReadFilter(url.searchParams);
         const search = url.searchParams.get('search') || '';
         const limit = Number.parseInt(url.searchParams.get('limit') || '500', 10);
-        return sendJson(res, 200, store.listLikers(filter, { search, limit }));
+        return sendJson(res, 200, store.listLikers(filter, { search, limit,
+          sort: url.searchParams.get('sort') || 'likeEvents', direction: url.searchParams.get('direction') || 'desc' }));
       }
 
       if (method === 'GET' && pathname === '/api/gifters') {
         const filter = resolveReadFilter(url.searchParams);
         const search = url.searchParams.get('search') || '';
         const limit = Number.parseInt(url.searchParams.get('limit') || '500', 10);
-        const { total, gifters } = store.listGifters(filter, { search, limit });
-        const catalog = store.getGiftCatalog(filter);
-        const logs = store.listGiftLogs(filter, { search, limit: 200 });
-        return sendJson(res, 200, { total, gifters, catalog, logs });
+        const { total, gifters } = store.listGifters(filter, { search, limit,
+          sort: url.searchParams.get('sort') || 'giftEvents', direction: url.searchParams.get('direction') || 'desc' });
+        const catalog = sortReviewRows(store.getGiftCatalog(filter), url.searchParams.get('catalogSort') || 'maxCoinsEach',
+          url.searchParams.get('catalogDirection') || 'desc', ['maxCoinsEach', 'txCount', 'giftName', 'totalQty', 'uniqueSenders', 'totalCoins']);
+        const logPage = store.listGiftLogs(filter, { search, limit,
+          page: url.searchParams.get('logsPage') || 1,
+          sort: url.searchParams.get('logsSort') || 'totalCoins', direction: url.searchParams.get('logsDirection') || 'desc' });
+        return sendJson(res, 200, { total, gifters, catalog, logs: logPage.rows, logPagination: {
+          total: logPage.total, page: logPage.page, pages: logPage.pages, limit: logPage.limit
+        } });
       }
 
       if (method === 'GET' && pathname === '/api/viewers') {
@@ -487,7 +549,7 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
         const segment = url.searchParams.get('segment') || 'all';
         const sort = url.searchParams.get('sort') || 'interactions';
         const limit = Number.parseInt(url.searchParams.get('limit') || '500', 10);
-        return sendJson(res, 200, store.getViewerStats(filter, { search, segment, sort, limit }));
+        return sendJson(res, 200, store.getViewerStats(filter, { search, segment, sort, limit, direction: url.searchParams.get('direction') || 'desc' }));
       }
 
       if (method === 'GET' && pathname === '/api/summaries') {
@@ -541,6 +603,7 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
         const id = Number.parseInt(pathname.slice('/api/sessions/'.length), 10);
         if (!Number.isInteger(id) || id < 1) return sendJson(res, 400, { error: 'ID sesi tidak valid.' });
         const deleted = store.deleteSession(id);
+        analyticsCache.clear();
         if (!deleted) return sendJson(res, 404, { error: 'Sesi tidak ditemukan.' });
         if (activeSessionId === id) {
           const next = store.listSessions({ limit: 1 });
@@ -584,6 +647,10 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
         connectorSessionId = null;
         pendingJoins = [];
 
+        connectedAt = null;
+        accountFirstConnectedAt = null;
+        pendingLiveEvents = [];
+        analyticsCache.clear();
         const result = await liveAdapter.connect(username);
         return sendJson(res, result.ok ? 200 : 400, {
           ...result,
@@ -610,8 +677,9 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
         const filter = {
           sessionId: body.sessionId || 'all',
           mode: body.mode === 'live' || body.mode === 'practice' ? body.mode : 'all',
+          account: body.account || 'all',
         };
-        const analytics = computeAnalytics(store, config, filter);
+        const analytics = cachedAnalytics(filter);
         const chats = store.listChats(filter, { limit: config.limits?.maxSummaryComments ?? 150 });
         const result = await generateSummary(analytics, chats, config, {
           providerOverride: body.provider || undefined,
@@ -620,7 +688,7 @@ export function createApp({ config = loadConfig(), connectorLoader } = {}) {
         const numericSessionId = filter.sessionId !== 'all' ? Number.parseInt(filter.sessionId, 10) : null;
         const saved = store.saveSummary({
           sessionId: Number.isInteger(numericSessionId) ? numericSessionId : null,
-          scope: Number.isInteger(numericSessionId) ? `session:${numericSessionId}` : `mode:${filter.mode}`,
+          scope: Number.isInteger(numericSessionId) ? `session:${numericSessionId}` : (filter.account !== 'all' ? `account:${filter.account}` : `mode:${filter.mode}`),
           provider: result.provider,
           model: result.model,
           summaryText: result.summaryText,

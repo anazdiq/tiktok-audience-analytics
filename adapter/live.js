@@ -1,3 +1,5 @@
+import { sanitizeAvatarUrl } from '../lib/normalize.js';
+
 /**
  * Optional TikTok LIVE adaptor.
  * Uses the TikTok LIVE connector to receive stream events.
@@ -25,6 +27,8 @@ export class TikTokLiveAdapter {
       username: '',
       roomId: null,
       userId: null,
+      accountName: null,
+      avatarUrl: null,
       message: 'Belum terhubung ke TikTok LIVE.',
       lastError: null,
       updatedAt: Date.now(),
@@ -115,6 +119,8 @@ export class TikTokLiveAdapter {
       state: 'connecting',
       username,
       userId: null,
+      accountName: null,
+      avatarUrl: null,
       roomId: null,
       message: `Menghubungkan ke TikTok LIVE @${username}...`,
       lastError: null,
@@ -190,6 +196,8 @@ export class TikTokLiveAdapter {
       this.#setStatus({
         state: 'disconnected',
         userId: null,
+        accountName: null,
+        avatarUrl: null,
         roomId: null,
         message: `Siaran @${username} telah berakhir.`,
       });
@@ -234,6 +242,12 @@ export class TikTokLiveAdapter {
         state: 'connected',
         username: String(hostUsername).replace(/^@+/, ''),
         userId,
+        accountName: owner.nickname || null,
+        avatarUrl: sanitizeAvatarUrl(
+          owner.avatar_thumb?.url_list?.[0] || owner.avatarThumb?.urlList?.[0]
+          || owner.avatarThumb?.url_list?.[0] || owner.avatarLarger?.urlList?.[0]
+          || owner.avatarUrl || null
+        ),
         roomId: state?.roomId || null,
         message: `Terhubung ke TikTok LIVE @${username}.`,
         lastError: null,
@@ -268,6 +282,8 @@ export class TikTokLiveAdapter {
       this.#setStatus({
         state: 'disconnected',
         userId: null,
+        accountName: null,
+        avatarUrl: null,
         roomId: null,
         message: 'Koneksi TikTok LIVE diputus.',
       });
