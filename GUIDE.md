@@ -54,7 +54,7 @@ Salin `.env.example` bila ingin menyesuaikan konfigurasi lewat environment varia
 | `HOST` | `127.0.0.1` | Alamat bind server lokal (disarankan tetap `127.0.0.1`). |
 | `PORT` | `3000` | Port HTTP dashboard lokal. |
 | `TIMEZONE` | `Asia/Jakarta` | Zona waktu untuk pengelompokan tanggal sesi (`YYYY-MM-DD`) dan label grafik waktu. |
-| `DB_PATH` | `data/analytics.db` | Lokasi file database SQLite. Gunakan `:memory:` untuk pengujian. |
+| `DB_PATH` | `LocalData/analytics.db` | Lokasi file database SQLite. Gunakan `:memory:` untuk pengujian. |
 | `BACKUP_DIR` | `backups` | Folder hasil pencadangan SQLite. |
 | `TIKTOK_USERNAME` | *(kosong)* | Username TikTok default (opsional). |
 | `EULER_API_KEY` | *(kosong)* | API key tanda tangan opsional untuk koneksi TikTok LIVE (jangan commit!). |
@@ -124,7 +124,7 @@ Header dashboard menampilkan nama akun dan username host LIVE, serta foto profil
 
 ## 6. Struktur Database SQLite
 
-Disimpan di `data/analytics.db` (mode WAL, `foreign_keys = ON`):
+Disimpan di `LocalData/analytics.db` (mode WAL, `foreign_keys = ON`):
 - `sessions` — metadata sesi (`mode`: `live` atau `practice`, tanggal zona waktu, label, username).
 - `viewers` — profil penonton unik (selalu menyimpan nama tampilan terbaru).
 - `events` — log terpadu semua event (`chat`, `like`, `gift`, `follow`, `share`, `join`) untuk timeline & perhitungan segmen.
@@ -151,4 +151,4 @@ Disimpan di `data/analytics.db` (mode WAL, `foreign_keys = ON`):
 - **Data terasa tercampur antara uji coba dan asli:** Gunakan filter **Mode**, **Nama Akun yang Dipilih**, dan **Sesi** di dashboard Review.
 ## Inisialisasi database di komputer lain
 
-Setelah mengunduh proyek, jalankan `npm install` lalu `npm start`. Database SQLite dibuat otomatis di `data/analytics.db` jika belum ada. Untuk membuatnya lebih awal, jalankan `npm run db:init`. Database yang sudah ada dipertahankan. Setiap komputer menggunakan file lokalnya sendiri.
+Setelah mengunduh proyek, jalankan `npm install` lalu `npm start`. Database SQLite dibuat otomatis di `LocalData/analytics.db` jika belum ada. Untuk membuatnya lebih awal, jalankan `npm run db:init`. Database yang sudah ada dipertahankan. Server dan mode terminal memakai database yang sama. Setiap komputer menggunakan file lokalnya sendiri.

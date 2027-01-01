@@ -309,22 +309,27 @@ export function createApp({ config = loadConfig(), connectorLoader, onLiveGift }
     const ext = path.extname(fullPath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
+    if (!fs.existsSync(fullPath)) {
+      sendJson(res, 404, { error: 'Halaman atau aset tidak ditemukan.' });
+      return;
+    }
+    const fileStat = fs.statSync(fullPath);
+    if (!fileStat.isFile()) {
+      sendJson(res, 404, { error: 'Halaman atau aset tidak ditemukan.' });
+      return;
+    }
+
     let cached = staticCache.get(fullPath);
-    if (!cached) {
-      if (!fs.existsSync(fullPath) || !fs.statSync(fullPath).isFile()) {
-        sendJson(res, 404, { error: 'Halaman atau aset tidak ditemukan.' });
-        return;
-      }
+    if (!cached || cached.mtimeMs !== fileStat.mtimeMs || cached.size !== fileStat.size) {
       const data = fs.readFileSync(fullPath);
-      cached = { data, contentType };
-      // Only cache non-HTML assets aggressively; keep all cached for efficiency
+      cached = { data, contentType, mtimeMs: fileStat.mtimeMs, size: fileStat.size };
       staticCache.set(fullPath, cached);
     }
 
     res.writeHead(200, {
       'Content-Type': cached.contentType,
       'Content-Length': cached.data.length,
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300',
+      'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'SAMEORIGIN',
       'Referrer-Policy': 'no-referrer',

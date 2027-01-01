@@ -1,12 +1,12 @@
 const tables = {
-  chatsTableBody: { keys: ['at','name','uniqueId','text','isQuestion','frequency'], key: 'frequency', load: 'chats' },
-  likersTableBody: { keys: [null,'name','uniqueId','likeTotal','likeEvents','chatCount','coinTotal','segment','lastAt'], key: 'likeEvents', load: 'likes' },
+  chatsTableBody: { keys: ['at','name','text','isQuestion','frequency'], key: 'frequency', load: 'chats' },
+  likersTableBody: { keys: [null,'name','likeTotal','likeEvents','chatCount','coinTotal','segment','lastAt'], key: 'likeEvents', load: 'likes' },
   giftersTableBody: { keys: [null,'name','coinTotal','giftQty','giftEvents','lastAt'], key: 'giftEvents', load: 'gifts' },
   giftCatalogBody: { keys: ['giftName','txCount','maxCoinsEach','totalQty','uniqueSenders','totalCoins'], key: 'maxCoinsEach', load: 'gifts' },
-  giftLogsBody: { keys: ['at','name','uniqueId','giftName','count','coinsEach','totalCoins','frequency'], key: 'totalCoins', load: 'gifts' },
-  viewersTableBody: { keys: ['name','segment','isReturning','totalSessionsAll','totalInteractions','chatCount','likeTotal','giftQty','coinTotal','lastAt'], key: 'totalInteractions', load: 'viewers' },
+  giftLogsBody: { keys: ['at','name','giftName','count','coinsEach','totalCoins','frequency'], key: 'totalCoins', load: 'gifts' },
+  viewersTableBody: { keys: ['name','noId','segment','isReturning','totalSessionsAll','totalInteractions','chatCount','likeTotal','giftQty','coinTotal','lastAt'], key: 'totalInteractions', load: 'viewers' },
 };
-const textKeys = new Set(['name','uniqueId','text','segment','giftName']);
+const textKeys = new Set(['name','uniqueId','noId','text','segment','giftName']);
 export function reviewSort(id) {
   const t = tables[id];
   return { sort: t.key, direction: t.direction || 'desc' };

@@ -44,7 +44,7 @@ Node.js minimal 22.13.0 tetap diperlukan untuk SQLite bawaan. Rangkuman terminal
 
 ## Database terpisah di setiap komputer
 
-Saat pertama dijalankan, aplikasi membuat `data/analytics.db` beserta tabelnya secara otomatis. Perintah `npm run db:init` dapat dijalankan lebih awal dan tetap dapat digunakan jika database sudah ada. Setiap komputer menyimpan database miliknya sendiri. File database dan backup dikecualikan dari Git.
+Saat pertama dijalankan, aplikasi membuat `LocalData/analytics.db` beserta tabelnya secara otomatis. Perintah `npm run db:init` dapat dijalankan lebih awal dan tetap dapat digunakan jika database sudah ada. Server dan mode terminal memakai database yang sama. Setiap komputer menyimpan database miliknya sendiri. Folder `LocalData/` dan backup dikecualikan dari Git.
 
 Untuk lokasi lain, atur variabel lingkungan `DB_PATH` sebelum menjalankan aplikasi. Gunakan lokasi lokal yang tidak disinkronkan jika data harus tetap berada di komputer tersebut.
 

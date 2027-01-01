@@ -118,7 +118,7 @@
 
       <article class="card">
         <div class="card-header">
-          <h2>Distribusi Aktivitas per Waktu</h2>
+          <h2>Tren Aktivitas per Waktu</h2>
           <div class="legend">
             <span class="legend-item"><i class="dot dot-violet"></i>Chat</span>
             <span class="legend-item"><i class="dot dot-rose"></i>Like</span>
@@ -126,6 +126,27 @@
           </div>
         </div>
         <div id="timelineChart" class="chart-wrap"></div>
+      </article>
+
+      <div class="grid-2">
+        <article class="card">
+          <div class="card-header"><h2>Perbandingan Interaksi Penonton Teratas</h2><span class="muted">Top 10 berdasarkan total interaksi</span></div>
+          <div id="viewerActivityBars" class="chart-wrap"></div>
+        </article>
+        <article class="card">
+          <div class="card-header"><h2>Histogram Jumlah Interaksi</h2><span class="muted">Jumlah penonton per rentang interaksi</span></div>
+          <div id="interactionHistogram" class="chart-wrap"></div>
+        </article>
+      </div>
+
+      <article class="card">
+        <div class="card-header"><h2>Kurva Pareto Kontribusi</h2><span class="muted">Persentase penonton teratas dibanding kontribusi kumulatif</span></div>
+        <div class="legend">
+          <span class="legend-item"><i class="dot dot-violet"></i>Chat</span>
+          <span class="legend-item"><i class="dot dot-rose"></i>Like</span>
+          <span class="legend-item"><i class="dot dot-amber"></i>Koin</span>
+        </div>
+        <div id="paretoChart" class="chart-wrap"></div>
       </article>
 
       <div class="grid-3">
@@ -225,7 +246,6 @@
               <tr>
                 <th>Waktu</th>
                 <th>Penonton</th>
-                <th>Username</th>
                 <th>Komentar</th>
                 <th>Tipe</th>
                 <th>Frekuensi Chat Penonton</th>
@@ -255,7 +275,6 @@
               <tr>
                 <th>#</th>
                 <th>Penonton</th>
-                <th>Username</th>
                 <th>Total Like</th>
                 <th>Event Tap</th>
                 <th>Chat</th>
@@ -335,7 +354,6 @@
               <tr>
                 <th>Waktu</th>
                 <th>Pengirim</th>
-                <th>Username</th>
                 <th>Nama Gift</th>
                 <th>Qty</th>
                 <th>Koin Satuan</th>
@@ -380,6 +398,7 @@
             <thead>
               <tr>
                 <th>Penonton</th>
+                <th>No. ID</th>
                 <th>Segmen</th>
                 <th>Status</th>
                 <th>Sesi</th>

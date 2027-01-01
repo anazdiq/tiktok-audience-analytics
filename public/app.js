@@ -73,6 +73,26 @@ function el(tag, props = {}, children = []) {
   return node;
 }
 
+function viewerIdentity(viewer) {
+  const avatar = el('span', { className: 'viewer-avatar', textContent: (viewer.name || '?').slice(0, 1).toUpperCase() });
+  if (viewer.avatarUrl) {
+    const image = el('img', {
+      src: viewer.avatarUrl,
+      alt: `Foto profil ${viewer.name}`,
+      referrerpolicy: 'no-referrer',
+      onError: () => image.remove(),
+    });
+    avatar.appendChild(image);
+  }
+  return el('div', { className: 'viewer-identity' }, [
+    avatar,
+    el('div', {}, [
+      el('strong', { textContent: viewer.name || 'Penonton' }),
+      el('div', { className: 'muted small', textContent: `@${viewer.uniqueId || viewer.userId || '—'}` }),
+    ]),
+  ]);
+}
+
 function svgEl(tag, attrs = {}) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [k, v] of Object.entries(attrs)) {
@@ -102,15 +122,17 @@ function fmtTime(ts) {
 function fmtDateTime(ts) {
   if (!ts) return '-';
   try {
-    return new Intl.DateTimeFormat('id-ID', {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('id-ID', {
       day: '2-digit',
       month: 'short',
       hour: '2-digit',
       minute: '2-digit',
+      second: '2-digit',
       hour12: false,
-    }).format(new Date(ts));
+    }).formatToParts(new Date(ts)).map(({ type, value }) => [type, value]));
+    return `${parts.day} ${parts.month}, ${parts.hour}.${parts.minute}.${parts.second}`;
   } catch {
-    return new Date(ts).toISOString().slice(0, 16).replace('T', ' ');
+    return new Date(ts).toISOString().slice(0, 19).replace('T', ', ').replaceAll(':', '.');
   }
 }
 
@@ -341,7 +363,7 @@ function renderSessions() {
 function renderDiagnostics(diag) {
   if (!diag) return;
   const c = diag.counters || {};
-  $('diagCounters').textContent = `${fmtNum(c.received)} masuk · ${fmtNum(c.saved)} tersimpan · ${fmtNum(c.duplicate)} duplikat`;
+  $('diagCounters').textContent = `${fmtNum(c.received)} masuk · ${fmtNum(c.saved)} tersimpan · ${fmtNum(c.duplicate)} gift combo duplikat dicegah`;
   const tbody = $('diagnosticsBody');
   tbody.innerHTML = '';
   const recent = diag.recent || [];
@@ -357,8 +379,8 @@ function renderDiagnostics(diag) {
     tbody.appendChild(el('tr', {}, [
       el('td', { textContent: fmtTime(r.at) }),
       el('td', { textContent: r.type }),
-      el('td', {}, el('span', { className: cls, textContent: r.status })),
-      el('td', { textContent: r.name }),
+      el('td', {}, el('span', { className: cls, textContent: r.status === 'duplicate' ? 'dicegah' : r.status })),
+      el('td', {}, viewerIdentity(r)),
       el('td', { className: 'muted', textContent: r.detail || r.reason }),
     ]));
   }
@@ -483,49 +505,18 @@ function renderTimelineChart(container, points) {
   }
 
   const slotW = innerW / points.length;
-  const barW = Math.max(4, Math.min(12, slotW / 3.8));
   const labelStep = Math.max(1, Math.ceil(points.length / 10));
-
+  const metrics = [['chats', maxChat, '#a78bfa'], ['likes', maxLike, '#fb7185'], ['coins', maxCoin, '#fbbf24']];
+  for (const [key, peak, color] of metrics) {
+    const coords = points.map((p, idx) => {
+      const cx = pad.left + idx * slotW + slotW / 2;
+      const cy = pad.top + innerH - (p[key] / peak) * innerH;
+      return `${cx},${cy}`;
+    }).join(' ');
+    svg.appendChild(svgEl('polyline', { points: coords, fill: 'none', stroke: color, 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  }
   points.forEach((p, idx) => {
     const cx = pad.left + idx * slotW + slotW / 2;
-
-    const chatH = (p.chats / maxChat) * innerH;
-    const likeH = (p.likes / maxLike) * innerH;
-    const coinH = (p.coins / maxCoin) * innerH;
-
-    const bChat = svgEl('rect', {
-      x: cx - barW * 1.5 - 1,
-      y: pad.top + innerH - chatH,
-      width: barW,
-      height: Math.max(p.chats > 0 ? 2 : 0, chatH),
-      rx: 2,
-      fill: '#a78bfa',
-    });
-    const tChat = svgEl('title');
-    tChat.textContent = `${p.label} — Chat: ${p.chats}, Like: ${p.likes}, Koin: ${p.coins}, Penonton unik: ${p.uniqueViewers}`;
-    bChat.appendChild(tChat);
-    svg.appendChild(bChat);
-
-    const bLike = svgEl('rect', {
-      x: cx - barW * 0.5,
-      y: pad.top + innerH - likeH,
-      width: barW,
-      height: Math.max(p.likes > 0 ? 2 : 0, likeH),
-      rx: 2,
-      fill: '#fb7185',
-    });
-    svg.appendChild(bLike);
-
-    const bCoin = svgEl('rect', {
-      x: cx + barW * 0.5 + 1,
-      y: pad.top + innerH - coinH,
-      width: barW,
-      height: Math.max(p.coins > 0 ? 2 : 0, coinH),
-      rx: 2,
-      fill: '#fbbf24',
-    });
-    svg.appendChild(bCoin);
-
     if (idx % labelStep === 0 || idx === points.length - 1) {
       const txt = svgEl('text', {
         x: cx,
@@ -547,6 +538,62 @@ function renderTimelineChart(container, points) {
   container.appendChild(svg);
 }
 
+function renderActivityBars(container, viewers) {
+  container.innerHTML = '';
+  if (!viewers?.length) return container.appendChild(el('div', { className: 'empty-state', textContent: 'Belum ada data interaksi.' }));
+  const width = Math.max(640, viewers.length * 72), height = 250;
+  const pad = { top: 22, right: 16, bottom: 58, left: 38 };
+  const plotH = height - pad.top - pad.bottom, slot = (width - pad.left - pad.right) / viewers.length;
+  const max = Math.max(1, ...viewers.flatMap((v) => [v.chatCount, v.likeTotal, v.giftQty]));
+  const svg = svgEl('svg', { viewBox: `0 0 ${width} ${height}`, width: '100%', height: String(height) });
+  viewers.forEach((v, i) => {
+    const vals = [[v.chatCount, '#a78bfa'], [v.likeTotal, '#fb7185'], [v.giftQty, '#fbbf24']];
+    vals.forEach(([value, color], j) => {
+      const barH = (value / max) * plotH;
+      const rect = svgEl('rect', { x: pad.left + i * slot + slot * 0.18 + j * slot * 0.2, y: pad.top + plotH - barH, width: slot * 0.18, height: Math.max(value ? 2 : 0, barH), rx: 2, fill: color });
+      const title = svgEl('title'); title.textContent = `${v.name}: ${fmtNum(value)}`; rect.appendChild(title); svg.appendChild(rect);
+    });
+    const label = svgEl('text', { x: pad.left + i * slot + slot / 2, y: height - 28, 'text-anchor': 'middle', fill: '#93a2b8', 'font-size': '10' });
+    label.textContent = v.name.slice(0, 10); svg.appendChild(label);
+  });
+  container.appendChild(svg);
+}
+
+function renderHistogram(container, bins) {
+  container.innerHTML = '';
+  if (!bins?.length) return container.appendChild(el('div', { className: 'empty-state', textContent: 'Belum ada data interaksi.' }));
+  const width = 520, height = 250, pad = { top: 20, right: 14, bottom: 42, left: 38 };
+  const plotH = height - pad.top - pad.bottom, max = Math.max(1, ...bins.map((b) => b.count));
+  const slot = (width - pad.left - pad.right) / bins.length;
+  const svg = svgEl('svg', { viewBox: `0 0 ${width} ${height}`, width: '100%', height: String(height) });
+  bins.forEach((bin, i) => {
+    const barH = (bin.count / max) * plotH;
+    const rect = svgEl('rect', { x: pad.left + i * slot + slot * 0.15, y: pad.top + plotH - barH, width: slot * 0.7, height: Math.max(bin.count ? 2 : 0, barH), rx: 4, fill: '#22d3ee' });
+    const title = svgEl('title'); title.textContent = `${bin.label} interaksi: ${fmtNum(bin.count)} penonton`; rect.appendChild(title); svg.appendChild(rect);
+    const label = svgEl('text', { x: pad.left + i * slot + slot / 2, y: height - 14, 'text-anchor': 'middle', fill: '#93a2b8', 'font-size': '11' }); label.textContent = bin.label; svg.appendChild(label);
+  });
+  container.appendChild(svg);
+}
+
+function renderPareto(container, series) {
+  container.innerHTML = '';
+  const entries = [['chatCount', '#a78bfa'], ['likeTotal', '#fb7185'], ['coinTotal', '#fbbf24']].map(([key, color]) => [series?.[key] || [], color]).filter(([points]) => points.length);
+  if (!entries.length) return container.appendChild(el('div', { className: 'empty-state', textContent: 'Belum ada kontribusi untuk kurva Pareto.' }));
+  const width = 720, height = 250, pad = { top: 16, right: 16, bottom: 34, left: 42 }, plotW = width - pad.left - pad.right, plotH = height - pad.top - pad.bottom;
+  const svg = svgEl('svg', { viewBox: `0 0 ${width} ${height}`, width: '100%', height: String(height) });
+  for (let i = 0; i <= 4; i += 1) {
+    const y = pad.top + plotH * i / 4;
+    svg.appendChild(svgEl('line', { x1: pad.left, y1: y, x2: width - pad.right, y2: y, stroke: '#263248', 'stroke-dasharray': '3 3' }));
+    const label = svgEl('text', { x: pad.left - 7, y: y + 3, 'text-anchor': 'end', fill: '#93a2b8', 'font-size': '10' }); label.textContent = `${100 - i * 25}%`; svg.appendChild(label);
+  }
+  entries.forEach(([points, color]) => {
+    const coords = points.map((p) => `${pad.left + plotW * p.viewersPct / 100},${pad.top + plotH * (1 - p.contributionPct / 100)}`).join(' ');
+    svg.appendChild(svgEl('polyline', { points: coords, fill: 'none', stroke: color, 'stroke-width': 2.5, 'stroke-linejoin': 'round' }));
+  });
+  const xLabel = svgEl('text', { x: width / 2, y: height - 7, 'text-anchor': 'middle', fill: '#93a2b8', 'font-size': '10' }); xLabel.textContent = 'Persentase penonton teratas'; svg.appendChild(xLabel);
+  container.appendChild(svg);
+}
+
 function renderRankList(container, items, valueFn, emptyText) {
   container.innerHTML = '';
   if (!items || items.length === 0) {
@@ -557,7 +604,7 @@ function renderRankList(container, items, valueFn, emptyText) {
     container.appendChild(el('div', { className: 'rank-item' }, [
       el('div', { className: 'rank-left' }, [
         el('span', { className: 'rank-num', textContent: String(idx + 1) }),
-        el('span', { className: 'rank-name', textContent: item.name }),
+        viewerIdentity(item),
       ]),
       el('strong', { textContent: valueFn(item) }),
     ]));
@@ -635,6 +682,9 @@ function renderAnalytics(a) {
 
   // Timeline
   renderTimelineChart($('timelineChart'), a.timeline.points);
+  renderActivityBars($('viewerActivityBars'), a.topActivityViewers);
+  renderHistogram($('interactionHistogram'), a.interactionHistogram);
+  renderPareto($('paretoChart'), a.paretoSeries);
 
   // Top lists
   renderRankList($('topChattersList'), a.topChatters, (v) => `${fmtNum(v.chatCount)} chat`, 'Belum ada chatter.');
@@ -727,14 +777,13 @@ async function loadChats() {
   const tbody = $('chatsTableBody');
   tbody.innerHTML = '';
   if (!data.chats.length) {
-    tbody.appendChild(el('tr', {}, el('td', { colspan: '6', className: 'empty-state', textContent: 'Belum ada percakapan tercatat.' })));
+    tbody.appendChild(el('tr', {}, el('td', { colspan: '5', className: 'empty-state', textContent: 'Belum ada percakapan tercatat.' })));
     return;
   }
   for (const c of data.chats) {
     tbody.appendChild(el('tr', {}, [
       el('td', { className: 'muted', textContent: fmtDateTime(c.at) }),
-      el('td', {}, el('strong', { textContent: c.name })),
-      el('td', { className: 'muted', textContent: `@${c.uniqueId || c.userId}` }),
+      el('td', {}, viewerIdentity(c)),
       el('td', { textContent: c.text }),
       el('td', {}, el('span', {
         className: c.isQuestion ? 'badge badge-violet' : 'badge badge-muted',
@@ -751,14 +800,13 @@ async function loadLikers() {
   const tbody = $('likersTableBody');
   tbody.innerHTML = '';
   if (!data.likers.length) {
-    tbody.appendChild(el('tr', {}, el('td', { colspan: '9', className: 'empty-state', textContent: 'Belum ada dokumentasi like.' })));
+    tbody.appendChild(el('tr', {}, el('td', { colspan: '8', className: 'empty-state', textContent: 'Belum ada dokumentasi like.' })));
     return;
   }
   data.likers.forEach((v, idx) => {
     tbody.appendChild(el('tr', {}, [
       el('td', { textContent: String(idx + 1) }),
-      el('td', {}, el('strong', { textContent: v.name })),
-      el('td', { className: 'muted', textContent: `@${v.uniqueId}` }),
+      el('td', {}, viewerIdentity(v)),
       el('td', {}, el('strong', { textContent: fmtNum(v.likeTotal) })),
       el('td', { textContent: fmtNum(v.likeEvents) }),
       el('td', { textContent: fmtNum(v.chatCount) }),
@@ -785,7 +833,7 @@ async function loadGifters() {
     data.gifters.forEach((v, idx) => {
       gBody.appendChild(el('tr', {}, [
         el('td', { textContent: String(idx + 1) }),
-        el('td', {}, [el('strong', { textContent: v.name }), el('div', { className: 'muted small', textContent: `@${v.uniqueId}` })]),
+        el('td', {}, viewerIdentity(v)),
         el('td', {}, el('strong', { textContent: fmtNum(v.coinTotal) })),
         el('td', { textContent: fmtNum(v.giftQty) }),
         el('td', { textContent: fmtNum(v.giftEvents) }),
@@ -819,13 +867,12 @@ async function loadGifters() {
   const lBody = $('giftLogsBody');
   lBody.innerHTML = '';
   if (!data.logs.length) {
-    lBody.appendChild(el('tr', {}, el('td', { colspan: '8', className: 'empty-state', textContent: 'Belum ada transaksi gift.' })));
+    lBody.appendChild(el('tr', {}, el('td', { colspan: '7', className: 'empty-state', textContent: 'Belum ada transaksi gift.' })));
   } else {
     for (const log of data.logs) {
       lBody.appendChild(el('tr', {}, [
         el('td', { className: 'muted', textContent: fmtDateTime(log.at) }),
-        el('td', {}, el('strong', { textContent: log.name })),
-        el('td', { className: 'muted', textContent: `@${log.uniqueId || log.userId}` }),
+        el('td', {}, viewerIdentity(log)),
         el('td', { textContent: log.giftName }),
         el('td', { textContent: fmtNum(log.count) }),
         el('td', { textContent: fmtNum(log.coinsEach) }),
@@ -847,7 +894,7 @@ async function loadViewers() {
   const tbody = $('viewersTableBody');
   tbody.innerHTML = '';
   if (!data.viewers.length) {
-    tbody.appendChild(el('tr', {}, el('td', { colspan: '10', className: 'empty-state', textContent: 'Tidak ada penonton yang cocok dengan filter.' })));
+    tbody.appendChild(el('tr', {}, el('td', { colspan: '11', className: 'empty-state', textContent: 'Tidak ada penonton yang cocok dengan filter.' })));
     return;
   }
 
@@ -861,7 +908,8 @@ async function loadViewers() {
       textContent: v.isReturning ? 'Kembali' : 'Baru',
     });
     tbody.appendChild(el('tr', {}, [
-      el('td', {}, [el('strong', { textContent: v.name }), el('div', { className: 'muted small', textContent: `@${v.uniqueId}` })]),
+      el('td', {}, viewerIdentity(v)),
+      el('td', { className: 'muted', textContent: v.noId || '—' }),
       el('td', {}, segBadge),
       el('td', {}, statusBadge),
       el('td', { textContent: fmtNum(v.totalSessionsAll) }),
