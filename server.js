@@ -6,6 +6,7 @@ import { loadConfig, ROOT_DIR, formatSessionLabel } from './lib/config.js';
 import { AnalyticsStore, sortReviewRows } from './lib/store.js';
 import { InteractionEngine, computeAnalytics } from './lib/engine.js';
 import { generateSummary } from './lib/summarizer.js';
+import { AvatarCache } from './lib/avatar-cache.js';
 import { TikTokLiveAdapter } from './adapter/live.js';
 import { toCsv } from './lib/normalize.js';
 
@@ -111,13 +112,17 @@ function parseFilter(searchParams) {
   };
 }
 
-export function createApp({ config = loadConfig(), connectorLoader, onLiveGift } = {}) {
+export function createApp({ config = loadConfig(), connectorLoader, onLiveGift, avatarCacheEnabled = true } = {}) {
   const store = new AnalyticsStore(config.dbPath, {
     timezone: config.timezone,
     maxNotesLength: config.limits?.maxNotesLength ?? 500,
   });
   store.deleteEmptySessions();
+  config.avatarPoints = store.getAvatarPoints(config.avatarPoints);
+  config.avatarGiftSpotlightSeconds = store.getAvatarGiftSpotlightSeconds(config.avatarGiftSpotlightSeconds ?? 5);
+  config.hiddenAvatarUsernames = store.getHiddenAvatarUsernames();
   const engine = new InteractionEngine(store, config);
+  const avatarCache = avatarCacheEnabled ? new AvatarCache(store, config.avatarCache || {}) : null;
 
   const publicDir = path.join(ROOT_DIR, 'public');
   const staticCache = new Map();
@@ -184,6 +189,13 @@ export function createApp({ config = loadConfig(), connectorLoader, onLiveGift }
     notifyTimer.unref?.();
   }
 
+  if (avatarCache && config.dbPath !== ':memory:') {
+    void avatarCache.cacheExisting().then(() => {
+      analyticsCache.clear();
+      scheduleAnalyticsPing();
+    }).catch((err) => console.warn('Gagal menyiapkan cache avatar:', err.message));
+  }
+
   function handleIncomingEvent(raw, { sessionId = null, mode = 'practice', username = '' } = {}) {
     const targetSession = sessionId
       ? store.getSession(Number(sessionId))
@@ -193,6 +205,14 @@ export function createApp({ config = loadConfig(), connectorLoader, onLiveGift }
     }
     if (targetSession.id !== connectorSessionId) analyticsCache.clear();
     const result = engine.processEvent(raw, targetSession.id);
+    if (avatarCache && result.event?.avatarUrl) {
+      void avatarCache.cache(result.event.userId, result.event.avatarUrl).then((localUrl) => {
+        if (!localUrl) return;
+        analyticsCache.clear();
+        if (result.diagnostic) result.diagnostic.avatarUrl = localUrl;
+        scheduleAnalyticsPing(result.diagnostic);
+      });
+    }
     scheduleAnalyticsPing(result.diagnostic);
     return { ...result, sessionId: targetSession.id };
   }
@@ -493,6 +513,11 @@ export function createApp({ config = loadConfig(), connectorLoader, onLiveGift }
       const pathname = url.pathname;
       const method = (req.method || 'GET').toUpperCase();
 
+      if ((method === 'GET' || method === 'HEAD') && pathname.startsWith('/api/avatars/')) {
+        if (!avatarCache) return sendJson(res, 404, { error: 'Cache avatar tidak aktif.' });
+        return avatarCache.serve(res, pathname, method);
+      }
+
       // Protect mutating endpoints with Origin validation
       if (method === 'POST' || method === 'PUT' || method === 'DELETE') {
         const origin = req.headers.origin;
@@ -549,6 +574,26 @@ export function createApp({ config = loadConfig(), connectorLoader, onLiveGift }
       if (method === 'GET' && pathname === '/api/analytics') {
         const filter = resolveReadFilter(url.searchParams);
         return sendJson(res, 200, cachedAnalytics(filter));
+      }
+
+      if (method === 'GET' && pathname === '/api/avatar-leaderboard') {
+        const filter = resolveReadFilter(url.searchParams);
+        const analytics = cachedAnalytics(filter);
+        return sendJson(res, 200, {
+          viewers: analytics.avatarLeaderboard,
+          recentGifts: store.getRecentAvatarGifts(filter, Date.now() - 5_000),
+          points: config.avatarPoints,
+          giftSpotlightSeconds: config.avatarGiftSpotlightSeconds,
+          hiddenAvatarUsernames: config.hiddenAvatarUsernames,
+        });
+      }
+
+      if (method === 'GET' && pathname === '/api/avatar-points') {
+        return sendJson(res, 200, { points: config.avatarPoints, giftSpotlightSeconds: config.avatarGiftSpotlightSeconds });
+      }
+
+      if (method === 'GET' && pathname === '/api/avatar-hidden-users') {
+        return sendJson(res, 200, { usernames: config.hiddenAvatarUsernames });
       }
 
       if (method === 'GET' && pathname === '/api/chats') {
@@ -621,6 +666,38 @@ export function createApp({ config = loadConfig(), connectorLoader, onLiveGift }
         activeSessionId = session.id;
         broadcast('sessions', { sessions: store.listSessions({ limit: 100 }), activeSessionId });
         return sendJson(res, 201, { session, activeSessionId });
+      }
+
+      if (method === 'POST' && pathname === '/api/avatar-points') {
+        const body = await readJsonBody(req, config.maxBodyBytes);
+        try {
+          const seconds = Number(body.giftSpotlightSeconds ?? config.avatarGiftSpotlightSeconds);
+          if (!Number.isInteger(seconds) || seconds < 1 || seconds > 300) {
+            throw new Error('Durasi sorotan gift harus bilangan bulat 1–300 detik.');
+          }
+          config.avatarPoints = store.setAvatarPoints(body);
+          config.avatarGiftSpotlightSeconds = store.setAvatarGiftSpotlightSeconds(seconds);
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+        analyticsCache.clear();
+        scheduleAnalyticsPing();
+        return sendJson(res, 200, {
+          ok: true,
+          points: config.avatarPoints,
+          giftSpotlightSeconds: config.avatarGiftSpotlightSeconds,
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/avatar-hidden-users') {
+        const body = await readJsonBody(req, config.maxBodyBytes);
+        try {
+          config.hiddenAvatarUsernames = store.setHiddenAvatarUsernames(body.usernames);
+        } catch (err) {
+          return sendJson(res, 400, { error: err.message });
+        }
+        scheduleAnalyticsPing();
+        return sendJson(res, 200, { ok: true, usernames: config.hiddenAvatarUsernames });
       }
 
       if (method === 'POST' && pathname === '/api/sessions/select') {

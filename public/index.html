@@ -53,6 +53,7 @@
     <button class="tab" data-tab="likes" role="tab" aria-selected="false">Dokumentasi Like</button>
     <button class="tab" data-tab="gifts" role="tab" aria-selected="false">Dokumentasi Gift</button>
     <button class="tab" data-tab="viewers" role="tab" aria-selected="false">Direktori Penonton</button>
+    <button class="tab" data-tab="avatar" role="tab" aria-selected="false" hidden>Avatar</button>
     <button class="tab" data-tab="control" role="tab" aria-selected="false">Kontrol LIVE</button>
   </nav>
 
@@ -416,6 +417,24 @@
       </article>
     </section>
 
+    <!-- TAB: AVATAR LEADERBOARD -->
+    <section id="tab-avatar" class="tab-panel">
+      <article class="card avatar-card">
+        <div class="card-header">
+          <h2>Avatar Penonton Teratas</h2>
+          <span id="avatarLeaderboardStatus" class="muted small" aria-live="polite">Menunggu data</span>
+        </div>
+        <div class="avatar-card-toolbar">
+          <div>
+            <p id="avatarScoreFormula" class="muted small avatar-help">Skor mengikuti nilai poin yang diatur pada Kontrol LIVE.</p>
+            <p class="muted small avatar-help">Avatar dihapus setelah 15 menit tanpa interaksi sebagai perkiraan penonton sudah pergi.</p>
+          </div>
+          <button id="btnAvatarOverlay" class="btn btn-ghost" type="button">Overlay</button>
+        </div>
+        <div id="avatarStage" class="avatar-stage" role="img" aria-label="Avatar 25 penonton dengan skor tertinggi"></div>
+      </article>
+    </section>
+
     <!-- TAB: CONTROL -->
     <section id="tab-control" class="tab-panel">
       <div class="grid-2">
@@ -433,8 +452,30 @@
 
 
         </article>
-
-
+        <article class="card">
+          <div class="card-header"><h2>Nilai Poin Avatar</h2><span class="muted small">Disimpan lokal</span></div>
+          <p class="muted small">Poin ini menentukan peringkat, ukuran bola, dan warna aktivitas dominan.</p>
+          <form id="avatarPointsForm" class="avatar-point-form">
+            <label>Gift per 1 koin<input id="avatarPointGift" type="number" min="0" max="1000000" step="1" value="100" required></label>
+            <label>Like per tap<input id="avatarPointLike" type="number" min="0" max="1000000" step="1" value="1" required></label>
+            <label>Comment per chat<input id="avatarPointComment" type="number" min="0" max="1000000" step="1" value="10" required></label>
+            <label>Share per bagikan<input id="avatarPointShare" type="number" min="0" max="1000000" step="1" value="30" required></label>
+            <label>Durasi sorotan gift (detik)<input id="avatarGiftSpotlightSeconds" type="number" min="1" max="300" step="1" value="5" required></label>
+            <div class="avatar-form-actions">
+              <button class="btn btn-primary" type="submit">Simpan Pengaturan Avatar</button>
+              <button id="btnAvatarDefaults" class="btn btn-ghost" type="button">Reset / Default</button>
+            </div>
+          </form>
+          <hr class="avatar-settings-divider">
+          <h3>Sembunyikan Foto Profil Avatar</h3>
+          <p class="muted small">Username yang ditambahkan hanya memakai placeholder kosong. Bubble dan data interaksinya tetap tampil.</p>
+          <form id="hiddenAvatarForm" class="form-row">
+            <input id="hiddenAvatarUsername" type="text" maxlength="64" placeholder="Cari username dari 25 teratas" list="hiddenAvatarSuggestions" autocomplete="off">
+            <button class="btn btn-ghost" type="submit">Sembunyikan Avatar</button>
+          </form>
+          <datalist id="hiddenAvatarSuggestions"></datalist>
+          <div id="hiddenAvatarUsers" class="hidden-avatar-users" aria-live="polite"></div>
+        </article>
       </div>
 
       <div class="grid-2" data-review hidden>
@@ -484,6 +525,7 @@
             </table>
           </div>
         </article>
+
       </div>
     </section>
   </main>

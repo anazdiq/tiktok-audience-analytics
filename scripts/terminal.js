@@ -23,6 +23,7 @@ export async function runTerminal() {
   let omittedGifts = 0;
   const app = createApp({
     config,
+    avatarCacheEnabled: false,
     onLiveGift: (gift) => {
       if (giftQueue.length < 200) giftQueue.push(gift);
       else omittedGifts += 1;

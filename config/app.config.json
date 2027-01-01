@@ -4,6 +4,14 @@
   "port": 3000,
   "timezone": "Asia/Jakarta",
   "dbPath": "LocalData/analytics.db",
+  "avatarPoints": {
+    "giftCoin": 100,
+    "share": 30,
+    "comment": 10,
+    "like": 1
+  },
+  "avatarGiftSpotlightSeconds": 5,
+  "avatarActiveWindowMs": 900000,
   "backupDir": "backups",
   "maxBodyBytes": 65536,
   "limits": {

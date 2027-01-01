@@ -49,6 +49,17 @@ const state = {
   analytics: null,
   live: null,
   diagnostics: null,
+  avatarLoadPending: false,
+  avatarAnimationFrame: null,
+  avatarExpiryTimer: null,
+  avatarSpotlightTimer: null,
+  avatarSpotlight: null,
+  avatarGiftSpotlightSeconds: 5,
+  hiddenAvatarUsernames: [],
+  avatarBubbles: [],
+  avatarViewers: [],
+  avatarOverlayMode: false,
+  avatarLastFrameAt: 0,
   toastTimer: null,
 };
 
@@ -91,6 +102,286 @@ function viewerIdentity(viewer) {
       el('div', { className: 'muted small', textContent: `@${viewer.uniqueId || viewer.userId || '—'}` }),
     ]),
   ]);
+}
+
+const AVATAR_ACTIVITY_COLORS = {
+  gift: '#fbbf24',
+  share: '#34d399',
+  chat: '#a78bfa',
+  like: '#fb7185',
+};
+const DEFAULT_AVATAR_SETTINGS = {
+  giftCoin: 100,
+  like: 1,
+  comment: 10,
+  share: 30,
+  giftSpotlightSeconds: 5,
+};
+
+async function loadAvatarLeaderboard() {
+  if (state.avatarLoadPending) return;
+  state.avatarLoadPending = true;
+  const status = $('avatarLeaderboardStatus');
+  try {
+    const data = await apiGet(`/api/avatar-leaderboard?${filterQuery()}`);
+    if (data.points) updateAvatarPointFormula(data.points);
+    state.avatarGiftSpotlightSeconds = Number(data.giftSpotlightSeconds) || 5;
+    state.hiddenAvatarUsernames = data.hiddenAvatarUsernames || [];
+    renderAvatarUsernameSuggestions(data.viewers || []);
+    const newestGift = (data.recentGifts || []).sort((a, b) => b.at - a.at)[0];
+    if (newestGift && (!state.avatarSpotlight || newestGift.giftId !== state.avatarSpotlight.giftId)) {
+      state.avatarSpotlight = { ...newestGift, expiresAt: newestGift.at + state.avatarGiftSpotlightSeconds * 1_000 };
+    }
+    let spotlight = state.avatarSpotlight;
+    let shrinkingUserId = null;
+    if (spotlight && spotlight.expiresAt <= Date.now()) {
+      shrinkingUserId = spotlight.userId;
+      state.avatarSpotlight = null;
+      spotlight = null;
+    }
+    if (state.avatarSpotlightTimer) clearTimeout(state.avatarSpotlightTimer);
+    state.avatarSpotlightTimer = spotlight
+      ? setTimeout(() => loadAvatarLeaderboard(), Math.max(100, spotlight.expiresAt - Date.now() + 30))
+      : null;
+    renderAvatarBubbles(data.viewers || [], spotlight, shrinkingUserId);
+    status.textContent = `Top ${fmtNum((data.viewers || []).length)} · diperbarui ${fmtTime(Date.now())}`;
+  } catch (err) {
+    status.textContent = `Gagal memuat: ${err.message}`;
+  } finally {
+    state.avatarLoadPending = false;
+  }
+}
+
+function updateAvatarPointFormula(points) {
+  $('avatarScoreFormula').textContent = `Skor: ${points.giftCoin} per koin gift · ${points.share} per share · ${points.comment} per comment · ${points.like} per like.`;
+}
+
+async function loadAvatarPoints() {
+  const { points, giftSpotlightSeconds = 5 } = await apiGet('/api/avatar-points');
+  $('avatarPointGift').value = points.giftCoin;
+  $('avatarPointLike').value = points.like;
+  $('avatarPointComment').value = points.comment;
+  $('avatarPointShare').value = points.share;
+  $('avatarGiftSpotlightSeconds').value = giftSpotlightSeconds;
+  state.avatarGiftSpotlightSeconds = giftSpotlightSeconds;
+  updateAvatarPointFormula(points);
+}
+
+function normalizeAvatarUsername(value) {
+  return String(value || '').trim().replace(/^@+/, '').toLowerCase();
+}
+
+function renderAvatarUsernameSuggestions(viewers) {
+  const suggestions = $('hiddenAvatarSuggestions');
+  suggestions.replaceChildren();
+  for (const viewer of viewers) {
+    if (!viewer.uniqueId) continue;
+    suggestions.appendChild(el('option', {
+      value: viewer.uniqueId,
+      label: `${viewer.name || viewer.uniqueId} (@${viewer.uniqueId})`,
+    }));
+  }
+}
+
+async function loadAvatarUsernameSuggestions() {
+  const data = await apiGet(`/api/avatar-leaderboard?${filterQuery()}`);
+  renderAvatarUsernameSuggestions(data.viewers || []);
+}
+
+function renderHiddenAvatarUsers() {
+  const list = $('hiddenAvatarUsers');
+  list.replaceChildren();
+  for (const username of state.hiddenAvatarUsernames) {
+    list.appendChild(el('div', { className: 'hidden-avatar-user' }, [
+      el('span', { textContent: `@${username}` }),
+      el('button', {
+        className: 'btn btn-ghost',
+        type: 'button',
+        title: `Tampilkan kembali avatar @${username}`,
+        'aria-label': `Tampilkan kembali avatar @${username}`,
+        textContent: 'Hapus',
+        onclick: () => updateHiddenAvatarUsers(state.hiddenAvatarUsernames.filter((item) => item !== username)),
+      }),
+    ]));
+  }
+  if (!state.hiddenAvatarUsernames.length) {
+    list.appendChild(el('span', { className: 'muted small', textContent: 'Belum ada username yang disembunyikan.' }));
+  }
+}
+
+async function loadHiddenAvatarUsers() {
+  const data = await apiGet('/api/avatar-hidden-users');
+  state.hiddenAvatarUsernames = data.usernames || [];
+  renderHiddenAvatarUsers();
+}
+
+async function updateHiddenAvatarUsers(usernames) {
+  try {
+    const result = await apiPost('/api/avatar-hidden-users', { usernames });
+    state.hiddenAvatarUsernames = result.usernames || [];
+    renderHiddenAvatarUsers();
+    if (state.activeTab === 'avatar' || state.avatarOverlayMode) await loadAvatarLeaderboard();
+    showToast('Daftar avatar tersembunyi diperbarui.');
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function renderAvatarBubbles(viewers, spotlight = null, shrinkingUserId = null) {
+  const stage = $('avatarStage');
+  stage.replaceChildren();
+  const safeArea = el('div', { className: 'avatar-safe-area' });
+  stage.appendChild(safeArea);
+  const width = safeArea.clientWidth;
+  const height = safeArea.clientHeight;
+  state.avatarViewers = viewers;
+  if (state.avatarExpiryTimer) clearTimeout(state.avatarExpiryTimer);
+  state.avatarExpiryTimer = null;
+  if (!width || !height) return;
+  const rankedIds = new Set(viewers.map((viewer) => viewer.userId));
+  const displayViewers = [...viewers];
+  if (spotlight && !rankedIds.has(spotlight.userId)) {
+    displayViewers.push({
+      userId: spotlight.userId,
+      uniqueId: spotlight.uniqueId,
+      name: spotlight.name || spotlight.uniqueId,
+      avatarUrl: spotlight.avatarUrl,
+      score: 0,
+      activity: 'gift',
+      lastAt: spotlight.at,
+    });
+  }
+  if (!displayViewers.length) {
+    state.avatarBubbles = [];
+    safeArea.appendChild(el('div', { className: 'empty-state avatar-empty', textContent: 'Belum ada penonton dengan poin interaksi.' }));
+    renderAvatarLegend(safeArea);
+    return;
+  }
+
+  const columns = width < 500 ? 5 : Math.max(6, Math.min(10, Math.floor(width / 120)));
+  const rows = Math.ceil(displayViewers.length / columns);
+  const cellWidth = width / columns;
+  const cellHeight = height / rows;
+  const maxScore = Math.max(1, ...displayViewers.map((viewer) => viewer.score));
+  const maxDiameter = Math.max(40, Math.min(170, cellWidth * (width < 500 ? 1.6 : 1.15), cellHeight - 28));
+  const minDiameter = Math.min(52, maxDiameter * 0.58);
+  const previous = new Map(state.avatarBubbles.map((bubble) => [bubble.userId, bubble]));
+
+  state.avatarBubbles = displayViewers.map((viewer, index) => {
+    const isSpotlight = spotlight?.userId === viewer.userId;
+    const normalDiameter = Math.round(minDiameter + Math.sqrt(viewer.score / maxScore) * (maxDiameter - minDiameter));
+    const diameter = isSpotlight
+      ? Math.round(Math.min(width * 0.84, height * 0.78, 720))
+      : normalDiameter;
+    const groupHeight = diameter + 28;
+    const old = previous.get(viewer.userId);
+    const col = index % columns;
+    const row = Math.floor(index / columns);
+    const bubble = el('div', { className: 'avatar-bubble', title: `${viewer.name} · ${fmtNum(viewer.score)} poin` });
+    if (isSpotlight) bubble.classList.add('avatar-bubble-spotlight');
+    if (shrinkingUserId === viewer.userId && rankedIds.has(viewer.userId)) bubble.classList.add('avatar-bubble-shrinking');
+    const bubbleWidth = Math.max(cellWidth, diameter + 12);
+    bubble.style.width = `${bubbleWidth}px`;
+    bubble.style.zIndex = String(diameter);
+    const hiddenAvatar = state.hiddenAvatarUsernames.includes(normalizeAvatarUsername(viewer.uniqueId));
+    const picture = el('div', {
+      className: `avatar-bubble-picture${hiddenAvatar ? ' avatar-bubble-picture-hidden' : ''}`,
+      textContent: hiddenAvatar ? '' : (viewer.name || '?').slice(0, 1).toUpperCase(),
+    });
+    picture.style.width = `${diameter}px`;
+    picture.style.height = `${diameter}px`;
+    picture.style.setProperty('--bubble-color', AVATAR_ACTIVITY_COLORS[isSpotlight ? 'gift' : viewer.activity] || AVATAR_ACTIVITY_COLORS.like);
+    const avatarSource = isSpotlight ? spotlight.avatarRemoteUrl : viewer.avatarUrl;
+    if (avatarSource && !hiddenAvatar) {
+      const image = el('img', {
+        src: avatarSource,
+        alt: '',
+        referrerpolicy: 'no-referrer',
+        onError: () => image.remove(),
+      });
+      picture.appendChild(image);
+    }
+    bubble.appendChild(picture);
+    bubble.appendChild(el('span', { className: 'avatar-bubble-caption', textContent: `@${viewer.uniqueId}` }));
+    if (isSpotlight) {
+      bubble.appendChild(el('span', {
+        className: 'avatar-bubble-gift',
+        textContent: `${spotlight.giftName} · ${fmtNum(spotlight.totalCoins)} koin`,
+      }));
+    }
+    safeArea.appendChild(bubble);
+
+    const x = isSpotlight ? Math.max(0, (width - bubbleWidth) / 2)
+      : old ? Math.min(old.x, Math.max(0, width - bubbleWidth)) : Math.min(col * cellWidth, Math.max(0, width - bubbleWidth));
+    const y = isSpotlight ? Math.max(0, (height - groupHeight) / 2)
+      : old ? Math.min(old.y, Math.max(0, height - groupHeight)) : row * cellHeight + Math.max(0, (cellHeight - groupHeight) / 2);
+    bubble.style.transform = `translate(${x}px, ${y}px)`;
+    return {
+      userId: viewer.userId,
+      element: bubble,
+      isSpotlight,
+      x,
+      y,
+      vx: old?.vx ?? (Math.random() > 0.5 ? 1 : -1) * (20 + Math.random() * 30),
+      vy: old?.vy ?? (Math.random() > 0.5 ? 1 : -1) * (18 + Math.random() * 28),
+      width: bubbleWidth,
+      height: groupHeight,
+    };
+  });
+  // Leave time for the shared analytics cache to expire before recalculating.
+  const nextExpiry = Math.min(...viewers.map((viewer) => viewer.lastAt + 15 * 60 * 1000 + 1800));
+  if (Number.isFinite(nextExpiry)) {
+    state.avatarExpiryTimer = setTimeout(() => loadAvatarLeaderboard(), Math.max(250, nextExpiry - Date.now()));
+  }
+  renderAvatarLegend(safeArea);
+}
+
+function renderAvatarLegend(stage) {
+  stage.appendChild(el('div', { className: 'avatar-legend avatar-stage-legend' }, [
+    ['gift', 'Gift'], ['share', 'Share'], ['chat', 'Comment'], ['like', 'Like'],
+  ].map(([key, label]) => el('span', {}, [
+    el('i', { className: `avatar-legend-dot ${key}` }), label,
+  ]))));
+}
+
+function animateAvatarBubbles(now) {
+  if (state.activeTab !== 'avatar' && !state.avatarOverlayMode) {
+    state.avatarAnimationFrame = null;
+    state.avatarLastFrameAt = 0;
+    return;
+  }
+  const dt = state.avatarLastFrameAt ? Math.min(0.04, (now - state.avatarLastFrameAt) / 1000) : 0;
+  state.avatarLastFrameAt = now;
+  const stage = $('avatarStage').querySelector('.avatar-safe-area');
+  if (!stage) {
+    state.avatarAnimationFrame = requestAnimationFrame(animateAvatarBubbles);
+    return;
+  }
+  for (const bubble of state.avatarBubbles) {
+    if (bubble.isSpotlight) continue;
+    const maxX = Math.max(0, stage.clientWidth - bubble.width);
+    const maxY = Math.max(0, stage.clientHeight - bubble.height);
+    bubble.x += bubble.vx * dt;
+    bubble.y += bubble.vy * dt;
+    if (bubble.x <= 0 || bubble.x >= maxX) { bubble.x = Math.max(0, Math.min(maxX, bubble.x)); bubble.vx *= -1; }
+    if (bubble.y <= 0 || bubble.y >= maxY) { bubble.y = Math.max(0, Math.min(maxY, bubble.y)); bubble.vy *= -1; }
+    bubble.element.style.transform = `translate(${bubble.x}px, ${bubble.y}px)`;
+  }
+  state.avatarAnimationFrame = requestAnimationFrame(animateAvatarBubbles);
+}
+
+function startAvatarTab() {
+  if (state.avatarAnimationFrame === null) state.avatarAnimationFrame = requestAnimationFrame(animateAvatarBubbles);
+}
+
+function stopAvatarTab() {
+  if (state.avatarExpiryTimer) clearTimeout(state.avatarExpiryTimer);
+  if (state.avatarSpotlightTimer) clearTimeout(state.avatarSpotlightTimer);
+  state.avatarExpiryTimer = null;
+  state.avatarSpotlightTimer = null;
+  if (state.avatarAnimationFrame !== null) cancelAnimationFrame(state.avatarAnimationFrame);
+  state.avatarAnimationFrame = null;
+  state.avatarLastFrameAt = 0;
 }
 
 function svgEl(tag, attrs = {}) {
@@ -231,7 +522,30 @@ function renderLiveBadge(live) {
   label.textContent = info.short;
   label.className = info.cls;
   msg.textContent = live.message || '';
+  updateAvatarTabVisibility();
   updateViewNotice(live);
+}
+
+function updateAvatarTabVisibility() {
+  const visible = !state.review && state.live?.state === 'connected';
+  const button = document.querySelector('.tab[data-tab="avatar"]');
+  const panel = $('tab-avatar');
+  button.hidden = !visible || state.avatarOverlayMode;
+  panel.hidden = !visible;
+  if (!visible) {
+    renderAvatarBubbles([]);
+    $('avatarLeaderboardStatus').textContent = state.review ? 'Avatar tersedia saat LIVE terhubung.' : 'LIVE tidak terhubung';
+  }
+  if (!visible && state.activeTab === 'avatar') {
+    state.activeTab = 'overview';
+    document.querySelector('.tab[data-tab="overview"]')?.classList.add('active');
+    document.querySelector('.tab[data-tab="overview"]')?.setAttribute('aria-selected', 'true');
+    button.classList.remove('active');
+    button.setAttribute('aria-selected', 'false');
+    panel.classList.remove('active');
+    $('tab-overview').classList.add('active');
+    stopAvatarTab();
+  }
 }
 
 function updateViewNotice(live = state.live) {
@@ -255,6 +569,7 @@ function setReview(enabled) {
   $('btnReview').textContent = enabled ? 'Tutup Review' : 'Aktifkan Review';
   $('btnReview').setAttribute('aria-pressed', String(enabled));
   for (const node of document.querySelectorAll('[data-review]')) node.hidden = !enabled;
+  updateAvatarTabVisibility();
   updateViewNotice();
   if (enabled) {
     renderSessions();
@@ -925,6 +1240,13 @@ async function loadViewers() {
 
 async function refreshAll() {
   updateExportLinks();
+  if (state.avatarOverlayMode) {
+    if (!state.review && state.live?.state === 'connected') {
+      await loadAvatarLeaderboard();
+      startAvatarTab();
+    } else updateAvatarTabVisibility();
+    return;
+  }
   const version = ++state.refreshVersion;
   const analytics = await apiGet(`/api/analytics?${filterQuery()}`);
   if (version !== state.refreshVersion) return;
@@ -936,6 +1258,7 @@ async function refreshAll() {
     state.activeTab === 'likes' ? loadLikers() : Promise.resolve(),
     state.activeTab === 'gifts' ? loadGifters() : Promise.resolve(),
     state.activeTab === 'viewers' ? loadViewers() : Promise.resolve(),
+    state.activeTab === 'avatar' ? loadAvatarLeaderboard() : Promise.resolve(),
   ]);
 }
 
@@ -947,6 +1270,8 @@ async function refreshStateAndData() {
   renderAccounts();
   state.live = st.live;
   state.diagnostics = st.diagnostics;
+  await loadAvatarPoints();
+  await loadHiddenAvatarUsers();
 
   renderLiveBadge(st.live);
   if (state.review) {
@@ -975,6 +1300,9 @@ async function triggerSummary(selectId) {
 }
 
 function setupTabs() {
+  window.addEventListener('resize', debounce(() => {
+    if (state.activeTab === 'avatar') renderAvatarBubbles(state.avatarViewers);
+  }, 160));
   for (const btn of document.querySelectorAll('.tab')) {
     btn.addEventListener('click', async () => {
       const target = btn.dataset.tab;
@@ -992,6 +1320,13 @@ function setupTabs() {
         if (target === 'likes') await loadLikers();
         if (target === 'gifts') await loadGifters();
         if (target === 'viewers') await loadViewers();
+        if (target === 'control') await loadAvatarUsernameSuggestions();
+        if (target === 'avatar') {
+          await loadAvatarLeaderboard();
+          startAvatarTab();
+        } else {
+          stopAvatarTab();
+        }
       } catch (err) {
         showToast(err.message, true);
       }
@@ -1078,6 +1413,54 @@ function awaitRefreshLive() {
 }
 
 function bindEvents() {
+  $('avatarPointsForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const points = {
+      giftCoin: Number($('avatarPointGift').value),
+      like: Number($('avatarPointLike').value),
+      comment: Number($('avatarPointComment').value),
+      share: Number($('avatarPointShare').value),
+      giftSpotlightSeconds: Number($('avatarGiftSpotlightSeconds').value),
+    };
+    try {
+      const result = await apiPost('/api/avatar-points', points);
+      updateAvatarPointFormula(result.points);
+      state.avatarGiftSpotlightSeconds = result.giftSpotlightSeconds;
+      if (state.activeTab === 'avatar') await loadAvatarLeaderboard();
+      showToast('Pengaturan Avatar tersimpan.');
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+  $('btnAvatarDefaults').addEventListener('click', () => {
+    $('avatarPointGift').value = DEFAULT_AVATAR_SETTINGS.giftCoin;
+    $('avatarPointLike').value = DEFAULT_AVATAR_SETTINGS.like;
+    $('avatarPointComment').value = DEFAULT_AVATAR_SETTINGS.comment;
+    $('avatarPointShare').value = DEFAULT_AVATAR_SETTINGS.share;
+    $('avatarGiftSpotlightSeconds').value = DEFAULT_AVATAR_SETTINGS.giftSpotlightSeconds;
+    $('avatarPointsForm').requestSubmit();
+  });
+  $('hiddenAvatarForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const username = normalizeAvatarUsername($('hiddenAvatarUsername').value);
+    if (!username) {
+      showToast('Masukkan username TikTok terlebih dahulu.', true);
+      return;
+    }
+    if (state.hiddenAvatarUsernames.includes(username)) {
+      showToast(`@${username} sudah ada di daftar.`);
+      return;
+    }
+    await updateHiddenAvatarUsers([...state.hiddenAvatarUsernames, username]);
+    $('hiddenAvatarUsername').value = '';
+  });
+  $('hiddenAvatarUsername').addEventListener('focus', () => {
+    loadAvatarUsernameSuggestions().catch(() => {});
+  });
+  $('btnAvatarOverlay').addEventListener('click', () => {
+    window.open('/?avatarOverlay=1', '_blank', 'noopener,noreferrer');
+  });
+
   $('btnReview').addEventListener('click', () => {
     setReview(!state.review);
     refreshStateAndData().catch((err) => showToast(err.message, true));
@@ -1152,6 +1535,12 @@ function bindEvents() {
 }
 
 async function init() {
+  state.avatarOverlayMode = new URLSearchParams(window.location.search).get('avatarOverlay') === '1';
+  if (state.avatarOverlayMode) {
+    state.activeTab = 'avatar';
+    document.body.classList.add('avatar-overlay-mode');
+    $('tab-avatar').classList.add('active');
+  }
   setReview(false);
   setupTabs();
   setupReviewSorting({ chats: loadChats, likes: loadLikers, gifts: loadGifters, viewers: loadViewers },

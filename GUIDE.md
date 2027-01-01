@@ -116,6 +116,7 @@ Nama sesi LIVE menggunakan format `[LIVE] @username (dd-mm-yy:hh-mm-ss)`. Waktu 
 | **Dokumentasi Like** | Daftar peringkat siapa saja yang memberi like, total like, jumlah event tap, interaksi lain (chat/gift), segmen, dan waktu aktif terakhir. |
 | **Dokumentasi Gift** | Peringkat pemberi gift, distribusi jenis gift (nama, qty, pengirim unik, total koin), dan riwayat transaksi gift detail. |
 | **Direktori Penonton** | Tabel lengkap seluruh penonton dengan filter segmen (`Super Fan`, `Gifter`, `Chatter`, `Liker`, `Kembali`, `Pengamat`), pencarian, dan pengurutan. |
+| **Avatar** | Hanya tampil saat LIVE terhubung dan mode Review mati. Bola avatar 25 penonton dengan skor tertinggi memantul dan berubah ukuran sesuai skor. Default poin: 100 per koin gift, 30 per share, 10 per komentar, 1 per like; nilainya dapat diubah dari Kontrol LIVE. Sorotan gift minimal 10 koin tampil di tengah selama 5 detik secara default; durasi bisa diatur dari Kontrol LIVE. Data mengikuti pembaruan SSE. Avatar hilang setelah 15 menit tanpa interaksi sebagai perkiraan penonton sudah pergi. Tombol Overlay memenuhi layar PC dan memakai rasio 9:16 di ponsel. |
 | **Kontrol LIVE** | Koneksi LIVE, manajemen sesi, backup database SQLite, dan diagnostik event masuk. |
 
 ---
@@ -132,6 +133,8 @@ Disimpan di `LocalData/analytics.db` (mode WAL, `foreign_keys = ON`):
 - `likes` — arsip setiap batch event like dan jumlahnya.
 - `gifts` — arsip transaksi gift lengkap dengan `combo_key` unik per sesi (anti-duplikasi combo).
 - `summaries` — riwayat rangkuman percakapan yang pernah dibuat.
+
+Foto profil disimpan sebagai WebP 256×256 di `LocalData/avatars/`. Aplikasi mengisi cache dari avatar yang tersimpan di database saat online, serta menyimpan avatar baru saat event diterima. Cache ini tetap tersedia offline dan tidak ikut Git.
 
 ---
 

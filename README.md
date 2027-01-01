@@ -46,6 +46,8 @@ Node.js minimal 22.13.0 tetap diperlukan untuk SQLite bawaan. Rangkuman terminal
 
 Saat pertama dijalankan, aplikasi membuat `LocalData/analytics.db` beserta tabelnya secara otomatis. Perintah `npm run db:init` dapat dijalankan lebih awal dan tetap dapat digunakan jika database sudah ada. Server dan mode terminal memakai database yang sama. Setiap komputer menyimpan database miliknya sendiri. Folder `LocalData/` dan backup dikecualikan dari Git.
 
+Foto profil yang tersedia di event LIVE diunduh saat online, diperkecil menjadi WebP 256×256, lalu disimpan di `LocalData/avatars/`. Foto yang sudah tersimpan tetap tampil saat aplikasi digunakan offline. Avatar lama yang URL-nya sudah tidak tersedia tidak dapat diambil ulang tanpa koneksi.
+
 Untuk lokasi lain, atur variabel lingkungan `DB_PATH` sebelum menjalankan aplikasi. Gunakan lokasi lokal yang tidak disinkronkan jika data harus tetap berada di komputer tersebut.
 
 ## Dokumentasi Lengkap
